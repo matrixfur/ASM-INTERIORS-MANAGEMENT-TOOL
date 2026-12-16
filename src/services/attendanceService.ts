@@ -14,6 +14,23 @@ export async function listAttendanceByDate(attendanceDate: string): Promise<Empl
   return (data ?? []) as EmployeeAttendance[];
 }
 
+export async function listAttendanceByRange(
+  fromDate: string,
+  toDate: string
+): Promise<EmployeeAttendance[]> {
+  const { data, error } = await supabase
+    .from("employee_attendance")
+    .select(
+      "*, employee:employees(id, employee_code, full_name, designation, salary_type, salary_amount), project:projects(id, order_code, project_name)"
+    )
+    .gte("attendance_date", fromDate)
+    .lte("attendance_date", toDate)
+    .order("attendance_date", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as EmployeeAttendance[];
+}
+
 export async function listAttendanceByMonth(salaryMonth: string): Promise<EmployeeAttendance[]> {
   const { data, error } = await supabase
     .from("employee_attendance")

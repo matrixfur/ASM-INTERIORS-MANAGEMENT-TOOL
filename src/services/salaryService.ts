@@ -5,12 +5,13 @@ import type {
   EmployeeSalarySetting,
   PaymentMethod,
   SalaryAdvance,
+  SalaryAdvanceRepayment,
   SalaryDeduction,
   SalaryPayment,
 } from "@/types/database";
 
 export async function listSalaryAccountsOverview() {
-  const [empRes, settingsRes, paymentsRes, advancesRes, deductionsRes, attendanceRes] =
+  const [empRes, settingsRes, paymentsRes, advancesRes, repaymentsRes, deductionsRes, attendanceRes] =
     await Promise.all([
       supabase
         .from("employees")
@@ -20,6 +21,10 @@ export async function listSalaryAccountsOverview() {
       supabase.from("employee_salary_settings").select("*"),
       supabase.from("salary_payments").select("*").order("payment_date", { ascending: false }),
       supabase.from("salary_advances").select("*").order("advance_date", { ascending: false }),
+      supabase
+        .from("salary_advance_repayments")
+        .select("*")
+        .order("repayment_date", { ascending: false }),
       supabase.from("salary_deductions").select("*").order("deduction_date", { ascending: false }),
       supabase.from("employee_attendance").select("*").order("attendance_date", { ascending: false }),
     ]);
@@ -30,6 +35,7 @@ export async function listSalaryAccountsOverview() {
     settings: (settingsRes.data ?? []) as EmployeeSalarySetting[],
     payments: (paymentsRes.data ?? []) as SalaryPayment[],
     advances: (advancesRes.data ?? []) as SalaryAdvance[],
+    repayments: (repaymentsRes.data ?? []) as SalaryAdvanceRepayment[],
     deductions: (deductionsRes.data ?? []) as SalaryDeduction[],
     attendance: (attendanceRes.data ?? []) as EmployeeAttendance[],
   };
@@ -76,6 +82,10 @@ export async function recordSalaryPayment(payload: {
   payment_method: PaymentMethod;
   reference_number?: string;
   remarks?: string;
+  pay_period_type?: "weekly" | "monthly" | "custom";
+  period_start?: string;
+  period_end?: string;
+  expected_salary?: number;
 }) {
   const { data, error } = await supabase.rpc("record_salary_payment", {
     p_employee_id: payload.employee_id,
@@ -88,10 +98,35 @@ export async function recordSalaryPayment(payload: {
     p_reference_number: payload.reference_number || null,
     p_remarks: payload.remarks || null,
     p_idempotency_key: generateIdempotencyKey("sal"),
+    p_pay_period_type: payload.pay_period_type || "weekly",
+    p_period_start: payload.period_start || null,
+    p_period_end: payload.period_end || null,
+    p_expected_salary: payload.expected_salary ?? null,
   });
 
   if (error) throw error;
   return data as SalaryPayment;
+}
+
+export async function settleEmployeeAdvance(payload: {
+  employee_id: string;
+  amount: number;
+  repayment_date: string;
+  payment_method: PaymentMethod;
+  reference_number?: string;
+  remarks?: string;
+}) {
+  const { data, error } = await supabase.rpc("settle_employee_advance", {
+    p_employee_id: payload.employee_id,
+    p_amount: payload.amount,
+    p_repayment_date: payload.repayment_date,
+    p_payment_method: payload.payment_method,
+    p_reference_number: payload.reference_number || null,
+    p_remarks: payload.remarks || null,
+  });
+
+  if (error) throw error;
+  return data as SalaryAdvanceRepayment;
 }
 
 export async function recordSalaryAdvance(

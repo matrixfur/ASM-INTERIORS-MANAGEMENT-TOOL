@@ -2,7 +2,11 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { addDays, format, parseISO } from "date-fns";
 import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   HandCoins,
@@ -11,7 +15,6 @@ import {
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
-import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,7 +46,12 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { summarizeEmployeeMonthAttendance } from "@/lib/attendanceUtils";
+import {
+  calculatePaymentAndOverpayment,
+  getWeekBounds,
+  summarizeEmployeeMonthAttendance,
+  summarizeEmployeePeriodAttendance,
+} from "@/lib/attendanceUtils";
 import { salaryAdvanceSchema, salaryPaymentSchema } from "@/lib/validations";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
@@ -52,10 +60,11 @@ import {
   recordSalaryAdvance,
   recordSalaryDeduction,
   recordSalaryPayment,
+  settleEmployeeAdvance,
   upsertEmployeeSalarySettings,
 } from "@/services/salaryService";
 import { useAuthStore } from "@/stores/authStore";
-import type { Employee } from "@/types/database";
+import type { Employee, PaymentMethod } from "@/types/database";
 import type { z } from "zod";
 
 type PaymentForm = z.infer<typeof salaryPaymentSchema>;
@@ -66,17 +75,34 @@ export function SalariesPage() {
   const { profile, hasPermission } = useAuthStore();
   const canManage = profile?.role === "owner" || hasPermission("can_manage_salaries");
 
+  const todayStr = format(new Date(), "yyyy-MM-dd");
+  const [cycleMode, setCycleMode] = useState<"weekly" | "monthly">("weekly");
+  const [weekAnchor, setWeekAnchor] = useState(todayStr);
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), "yyyy-MM"));
   const [search, setSearch] = useState("");
   const [payOpen, setPayOpen] = useState(false);
+  const [payExpectedSalary, setPayExpectedSalary] = useState<number>(0);
   const [advOpen, setAdvOpen] = useState(false);
   const [dedOpen, setDedOpen] = useState(false);
+
+  // Direct advance settlement modal
+  const [settleTarget, setSettleTarget] = useState<{
+    employee: Employee;
+    openAdvance: number;
+  } | null>(null);
+  const [settleAmount, setSettleAmount] = useState("");
+  const [settleMethod, setSettleMethod] = useState<PaymentMethod>("cash");
+  const [settleRef, setSettleRef] = useState("");
+  const [settleRemarks, setSettleRemarks] = useState("");
+
   const [rateEmployee, setRateEmployee] = useState<Employee | null>(null);
   const [rateType, setRateType] = useState<"daily" | "monthly">("monthly");
   const [rateAmount, setRateAmount] = useState("0");
   const [dedEmpId, setDedEmpId] = useState("");
   const [dedAmount, setDedAmount] = useState("");
   const [dedReason, setDedReason] = useState("");
+
+  const week = useMemo(() => getWeekBounds(weekAnchor), [weekAnchor]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["salary-overview"],
@@ -86,6 +112,7 @@ export function SalariesPage() {
   const employees = (data?.employees ?? []) as Employee[];
   const payments = data?.payments ?? [];
   const advances = data?.advances ?? [];
+  const repayments = data?.repayments ?? [];
   const deductions = data?.deductions ?? [];
   const attendance = data?.attendance ?? [];
 
@@ -100,42 +127,80 @@ export function SalariesPage() {
           e.designation.toLowerCase().includes(q)
       )
       .map((emp) => {
-        const paidThisMonth = payments
-          .filter((p) => p.employee_id === emp.id && p.salary_month === selectedMonth)
-          .reduce((sum, p) => sum + Number(p.net_paid || 0), 0);
-
         const openAdvance = advances
           .filter((a) => a.employee_id === emp.id)
           .reduce((sum, a) => sum + Number(a.remaining_amount || 0), 0);
 
-        const monthDeductions = deductions
-          .filter((d) => d.employee_id === emp.id && d.salary_month === selectedMonth)
-          .reduce((sum, d) => sum + Number(d.amount || 0), 0);
+        const shiftSummary =
+          cycleMode === "weekly"
+            ? summarizeEmployeePeriodAttendance(attendance, emp.id, week.weekStart, week.weekEnd)
+            : summarizeEmployeeMonthAttendance(attendance, emp.id, selectedMonth);
 
-        const shiftSummary = summarizeEmployeeMonthAttendance(
-          attendance,
-          emp.id,
-          selectedMonth
+        const periodPayments = payments.filter((p) => {
+          if (p.employee_id !== emp.id) return false;
+          if (cycleMode === "weekly") {
+            if (p.period_start && p.period_end) {
+              return p.period_start === week.weekStart && p.period_end === week.weekEnd;
+            }
+            return p.payment_date >= week.weekStart && p.payment_date <= week.weekEnd;
+          }
+          return p.salary_month === selectedMonth;
+        });
+
+        const settledThisPeriod = periodPayments.reduce(
+          (sum, p) => sum + Number(p.amount || 0),
+          0
         );
+        const cashPaidThisPeriod = periodPayments.reduce(
+          (sum, p) => sum + Number(p.net_paid || 0),
+          0
+        );
+
+        const periodDeductions = deductions
+          .filter((d) => {
+            if (d.employee_id !== emp.id) return false;
+            if (cycleMode === "weekly") {
+              return d.deduction_date >= week.weekStart && d.deduction_date <= week.weekEnd;
+            }
+            return d.salary_month === selectedMonth;
+          })
+          .reduce((sum, d) => sum + Number(d.amount || 0), 0);
 
         const accruedSalary =
           emp.salary_type === "daily"
             ? shiftSummary.totalEarned
+            : cycleMode === "weekly"
+            ? shiftSummary.totalEarned > 0
+              ? shiftSummary.totalEarned
+              : Math.round((Number(emp.salary_amount) / 4) * 100) / 100
             : Number(emp.salary_amount);
 
-        const pendingSalary = Math.max(0, accruedSalary - paidThisMonth - monthDeductions);
+        const pendingSalary = Math.max(0, accruedSalary - settledThisPeriod - periodDeductions);
 
         return {
           employee: emp,
-          paidThisMonth,
           openAdvance,
-          monthDeductions,
           totalShifts: shiftSummary.totalShifts,
           shiftEarned: shiftSummary.totalEarned,
+          accruedSalary,
+          periodDeductions,
+          settledThisPeriod,
+          cashPaidThisPeriod,
           pendingSalary,
         };
       });
-  }, [employees, payments, advances, deductions, attendance, selectedMonth, search]);
+  }, [
+    employees,
+    payments,
+    advances,
+    deductions,
+    attendance,
+    cycleMode,
+    week.weekStart,
+    week.weekEnd,
+    selectedMonth,
+    search,
+  ]);
 
   const payForm = useForm<PaymentForm>({
     resolver: zodResolver(salaryPaymentSchema),
@@ -145,7 +210,7 @@ export function SalariesPage() {
       amount: 0,
       advance_deducted: 0,
       additional_deductions: 0,
-      payment_date: format(new Date(), "yyyy-MM-dd"),
+      payment_date: todayStr,
       payment_method: "bank_transfer",
       reference_number: "",
       remarks: "",
@@ -157,17 +222,52 @@ export function SalariesPage() {
     defaultValues: {
       employee_id: "",
       amount: 0,
-      advance_date: format(new Date(), "yyyy-MM-dd"),
+      advance_date: todayStr,
       payment_method: "cash",
       reference_number: "",
       remarks: "",
     },
   });
 
+  const watchPayEmpId = payForm.watch("employee_id");
+  const watchCashPaid = Number(payForm.watch("amount") || 0);
+  const watchAdvDed = Number(payForm.watch("advance_deducted") || 0);
+  const watchAddDed = Number(payForm.watch("additional_deductions") || 0);
+
+  const selectedEmpOpenAdvance = useMemo(() => {
+    if (!watchPayEmpId) return 0;
+    return advances
+      .filter((a) => a.employee_id === watchPayEmpId)
+      .reduce((s, a) => s + Number(a.remaining_amount || 0), 0);
+  }, [advances, watchPayEmpId]);
+
+  const overpaymentPreview = useMemo(
+    () =>
+      calculatePaymentAndOverpayment(
+        payExpectedSalary,
+        watchAdvDed,
+        watchAddDed,
+        watchCashPaid
+      ),
+    [payExpectedSalary, watchAdvDed, watchAddDed, watchCashPaid]
+  );
+
   const payMutation = useMutation({
-    mutationFn: recordSalaryPayment,
-    onSuccess: () => {
-      toast.success("Salary payment recorded and audit trail updated.");
+    mutationFn: (vals: PaymentForm) =>
+      recordSalaryPayment({
+        ...vals,
+        pay_period_type: cycleMode,
+        period_start: cycleMode === "weekly" ? week.weekStart : undefined,
+        period_end: cycleMode === "weekly" ? week.weekEnd : undefined,
+        expected_salary: payExpectedSalary > 0 ? payExpectedSalary : undefined,
+      }),
+    onSuccess: (saved) => {
+      const extra = Number(saved.overpaid_to_advance || 0);
+      toast.success(
+        extra > 0
+          ? `Salary paid! Extra ${formatCurrency(extra)} automatically added to employee's Advance.`
+          : "Salary payment recorded and advance ledger updated."
+      );
       queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
       payForm.reset();
       setPayOpen(false);
@@ -178,7 +278,7 @@ export function SalariesPage() {
   const advMutation = useMutation({
     mutationFn: (vals: AdvanceForm) => recordSalaryAdvance(vals, profile!.id),
     onSuccess: () => {
-      toast.success("Salary advance recorded.");
+      toast.success("Advance paid and recorded on employee's account.");
       queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
       advForm.reset();
       setAdvOpen(false);
@@ -186,15 +286,36 @@ export function SalariesPage() {
     onError: (err) => toast.error(err instanceof Error ? err.message : "Advance failed"),
   });
 
+  const settleMutation = useMutation({
+    mutationFn: () =>
+      settleEmployeeAdvance({
+        employee_id: settleTarget!.employee.id,
+        amount: Number(settleAmount),
+        repayment_date: todayStr,
+        payment_method: settleMethod,
+        reference_number: settleRef || undefined,
+        remarks: settleRemarks || undefined,
+      }),
+    onSuccess: () => {
+      toast.success("Employee advance settled successfully.");
+      queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+      setSettleTarget(null);
+      setSettleAmount("");
+      setSettleRef("");
+      setSettleRemarks("");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Settlement failed"),
+  });
+
   const dedMutation = useMutation({
     mutationFn: () =>
       recordSalaryDeduction(
         {
           employee_id: dedEmpId,
-          salary_month: selectedMonth,
+          salary_month: cycleMode === "weekly" ? week.weekEnd.slice(0, 7) : selectedMonth,
           amount: Number(dedAmount),
           reason: dedReason,
-          deduction_date: format(new Date(), "yyyy-MM-dd"),
+          deduction_date: todayStr,
         },
         profile!.id
       ),
@@ -217,7 +338,7 @@ export function SalariesPage() {
         {
           salary_type: rateType,
           base_rate: Number(rateAmount),
-          effective_from: format(new Date(), "yyyy-MM-dd"),
+          effective_from: todayStr,
         },
         profile!.id
       );
@@ -230,21 +351,22 @@ export function SalariesPage() {
     }
   };
 
+  const periodTag = cycleMode === "weekly" ? week.label : selectedMonth;
+
   const handleExportExcel = () => {
     exportToExcel(
-      `Salary_${selectedMonth}`,
-      `Salary_Statement_${selectedMonth}`,
+      `Salary_${cycleMode}`,
+      `Salary_Statement_${cycleMode}`,
       [
         { header: "Employee ID", accessor: (r) => r.employee.employee_code },
         { header: "Name", accessor: (r) => r.employee.full_name },
-        { header: "Designation", accessor: (r) => r.employee.designation },
         { header: "Salary Type", accessor: (r) => r.employee.salary_type },
         { header: "Base Rate (INR)", accessor: (r) => Number(r.employee.salary_amount) },
-        { header: "Shifts Worked", accessor: (r) => r.totalShifts },
-        { header: "Shift Earned (INR)", accessor: (r) => r.shiftEarned },
+        { header: "Shifts", accessor: (r) => r.totalShifts },
+        { header: "Accrued Salary (INR)", accessor: (r) => r.accruedSalary },
         { header: "Open Advance (INR)", accessor: (r) => r.openAdvance },
-        { header: "Deductions (INR)", accessor: (r) => r.monthDeductions },
-        { header: "Net Paid (INR)", accessor: (r) => r.paidThisMonth },
+        { header: "Deductions (INR)", accessor: (r) => r.periodDeductions },
+        { header: "Paid (INR)", accessor: (r) => r.cashPaidThisPeriod },
         { header: "Pending (INR)", accessor: (r) => r.pendingSalary },
       ],
       accountRows
@@ -253,18 +375,16 @@ export function SalariesPage() {
 
   const handleExportPdf = () => {
     exportToPdf(
-      `Monthly Salary Statement (${selectedMonth})`,
-      "Individual employee salary accounts, advances, deductions, and net payouts",
-      `Salary_Statement_${selectedMonth}`,
+      `${cycleMode === "weekly" ? "Weekend Payroll Statement" : "Monthly Salary Statement"} (${periodTag})`,
+      "ASM INTERIORS Salary Accounts, Shift Wages, Advances & Payouts",
+      `Salary_Statement_${cycleMode}`,
       [
         { header: "Emp ID", accessor: (r) => r.employee.employee_code },
         { header: "Employee", accessor: (r) => r.employee.full_name },
-        { header: "Type", accessor: (r) => r.employee.salary_type },
-        { header: "Base Rate", accessor: (r) => formatCurrency(r.employee.salary_amount) },
         { header: "Shifts", accessor: (r) => r.totalShifts },
-        { header: "Shift Earned", accessor: (r) => formatCurrency(r.shiftEarned) },
+        { header: "Accrued", accessor: (r) => formatCurrency(r.accruedSalary) },
         { header: "Open Advance", accessor: (r) => formatCurrency(r.openAdvance) },
-        { header: "Net Paid", accessor: (r) => formatCurrency(r.paidThisMonth) },
+        { header: "Paid", accessor: (r) => formatCurrency(r.cashPaidThisPeriod) },
         { header: "Pending", accessor: (r) => formatCurrency(r.pendingSalary) },
       ],
       accountRows
@@ -275,19 +395,67 @@ export function SalariesPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold">Employee Salary Accounts</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Employee Salary Accounts</h1>
           <p className="text-xs text-muted-foreground">
-            Individual salary settings, advances, deductions, duplicate-payment protection, and statements.
+            Weekend weekly payroll driven by shift attendance, advance retakes/settlements, and auto-advance on overpayment.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="month"
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="w-40"
-          />
+          <div className="inline-flex rounded-xl border border-border bg-card p-1">
+            <button
+              type="button"
+              onClick={() => setCycleMode("weekly")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                cycleMode === "weekly" ? "bg-cobalt-600 text-white" : "text-muted-foreground"
+              }`}
+            >
+              Weekend Weekly
+            </button>
+            <button
+              type="button"
+              onClick={() => setCycleMode("monthly")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                cycleMode === "monthly" ? "bg-cobalt-600 text-white" : "text-muted-foreground"
+              }`}
+            >
+              Monthly
+            </button>
+          </div>
+
+          {cycleMode === "weekly" ? (
+            <div className="flex items-center gap-1 rounded-xl border border-border bg-card p-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={() =>
+                  setWeekAnchor((w) => format(addDays(parseISO(w), -7), "yyyy-MM-dd"))
+                }
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="px-2 text-xs font-semibold">{week.label}</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={() =>
+                  setWeekAnchor((w) => format(addDays(parseISO(w), 7), "yyyy-MM-dd"))
+                }
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : (
+            <Input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="w-40"
+            />
+          )}
+
           <Button variant="outline" size="sm" onClick={handleExportExcel}>
             <FileSpreadsheet className="h-4 w-4" />
             Excel
@@ -300,15 +468,28 @@ export function SalariesPage() {
             <>
               <Button variant="outline" size="sm" onClick={() => setAdvOpen(true)}>
                 <HandCoins className="h-4 w-4" />
-                Record Advance
+                Give Advance
               </Button>
               <Button variant="outline" size="sm" onClick={() => setDedOpen(true)}>
                 Add Deduction
               </Button>
               <Button
                 size="sm"
+                className="bg-cobalt-600 text-white hover:bg-cobalt-500"
                 onClick={() => {
-                  payForm.setValue("salary_month", selectedMonth);
+                  setPayExpectedSalary(0);
+                  payForm.reset({
+                    employee_id: "",
+                    salary_month:
+                      cycleMode === "weekly" ? week.weekEnd.slice(0, 7) : selectedMonth,
+                    amount: 0,
+                    advance_deducted: 0,
+                    additional_deductions: 0,
+                    payment_date: todayStr,
+                    payment_method: "bank_transfer",
+                    reference_number: "",
+                    remarks: "",
+                  });
                   setPayOpen(true);
                 }}
               >
@@ -322,17 +503,27 @@ export function SalariesPage() {
 
       <Tabs defaultValue="accounts">
         <TabsList>
-          <TabsTrigger value="accounts">Individual Salary Accounts</TabsTrigger>
+          <TabsTrigger value="accounts">
+            {cycleMode === "weekly" ? "Weekend Payroll Sheet" : "Monthly Salary Accounts"}
+          </TabsTrigger>
           <TabsTrigger value="payments">Payment History ({payments.length})</TabsTrigger>
-          <TabsTrigger value="advances">Advances ({advances.length})</TabsTrigger>
+          <TabsTrigger value="advances">
+            Advances & Settlements ({advances.length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="accounts">
-          <Card>
+          <Card className="rounded-2xl">
             <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <CardTitle>Salary Accounts ({selectedMonth})</CardTitle>
-                <CardDescription>Each employee maintains an independent salary ledger.</CardDescription>
+                <CardTitle>
+                  {cycleMode === "weekly"
+                    ? `Weekend Salary Payout (${week.label})`
+                    : `Monthly Salary Accounts (${selectedMonth})`}
+                </CardTitle>
+                <CardDescription>
+                  Shifts sync automatically. Paying more than pending salary converts the extra amount into an Employee Advance.
+                </CardDescription>
               </div>
               <Input
                 value={search}
@@ -348,33 +539,31 @@ export function SalariesPage() {
                 <EmptyState
                   icon={Wallet}
                   title="No employee salary accounts"
-                  description="Add employees first to manage their individual salary accounts."
+                  description="Add employees first to manage their weekly payouts and advances."
                 />
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Employee</TableHead>
-                      <TableHead>Basis</TableHead>
-                      <TableHead>Base Rate</TableHead>
-                      <TableHead>Shifts ({selectedMonth})</TableHead>
-                      <TableHead>Shift Earned</TableHead>
+                      <TableHead>Rate</TableHead>
+                      <TableHead>Shifts</TableHead>
+                      <TableHead>Accrued Salary</TableHead>
                       <TableHead>Open Advance</TableHead>
-                      <TableHead>Month Deductions</TableHead>
-                      <TableHead>Paid ({selectedMonth})</TableHead>
+                      <TableHead>Paid</TableHead>
                       <TableHead>Pending</TableHead>
-                      {canManage && <TableHead className="text-right">Manage</TableHead>}
+                      {canManage && <TableHead className="text-right">Actions</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {accountRows.map(
                       ({
                         employee,
-                        paidThisMonth,
                         openAdvance,
-                        monthDeductions,
                         totalShifts,
-                        shiftEarned,
+                        accruedSalary,
+                        periodDeductions,
+                        cashPaidThisPeriod,
                         pendingSalary,
                       }) => (
                         <TableRow key={employee.id}>
@@ -384,28 +573,53 @@ export function SalariesPage() {
                               {employee.employee_code} • {employee.designation}
                             </p>
                           </TableCell>
-                          <TableCell>
-                            <Badge variant="outline" className="capitalize">
+                          <TableCell className="text-xs">
+                            <p className="font-medium">{formatCurrency(employee.salary_amount)}</p>
+                            <p className="text-[11px] text-muted-foreground capitalize">
                               {employee.salary_type}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="font-medium">
-                            {formatCurrency(employee.salary_amount)}
+                            </p>
                           </TableCell>
                           <TableCell className="text-xs font-semibold">
                             {totalShifts > 0 ? `${totalShifts} shifts` : "—"}
                           </TableCell>
-                          <TableCell className="text-xs font-medium text-cobalt-600 dark:text-cobalt-400">
-                            {formatCurrency(shiftEarned)}
+                          <TableCell className="text-xs font-semibold text-cobalt-600 dark:text-cobalt-400">
+                            {formatCurrency(accruedSalary)}
                           </TableCell>
-                          <TableCell className={openAdvance > 0 ? "text-amber-500 font-medium" : ""}>
-                            {formatCurrency(openAdvance)}
+                          <TableCell>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={
+                                  openAdvance > 0
+                                    ? "text-xs font-semibold text-amber-600 dark:text-amber-400"
+                                    : "text-xs text-muted-foreground"
+                                }
+                              >
+                                {formatCurrency(openAdvance)}
+                              </span>
+                              {canManage && openAdvance > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSettleTarget({ employee, openAdvance });
+                                    setSettleAmount(String(openAdvance));
+                                  }}
+                                  className="rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold hover:border-cobalt-600 hover:text-cobalt-600"
+                                >
+                                  Settle
+                                </button>
+                              )}
+                            </div>
                           </TableCell>
-                          <TableCell>{formatCurrency(monthDeductions)}</TableCell>
-                          <TableCell className="text-emerald-500 font-medium">
-                            {formatCurrency(paidThisMonth)}
+                          <TableCell className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                            {formatCurrency(cashPaidThisPeriod)}
                           </TableCell>
-                          <TableCell className={pendingSalary > 0 ? "text-primary font-semibold" : ""}>
+                          <TableCell
+                            className={
+                              pendingSalary > 0
+                                ? "text-sm font-bold text-cobalt-600 dark:text-cobalt-400"
+                                : "text-xs text-muted-foreground"
+                            }
+                          >
                             {formatCurrency(pendingSalary)}
                           </TableCell>
                           {canManage && (
@@ -425,24 +639,25 @@ export function SalariesPage() {
                                 </Button>
                                 <Button
                                   size="sm"
+                                  className="bg-cobalt-600 text-white hover:bg-cobalt-500"
                                   onClick={() => {
-                                    const defaultGross =
-                                      employee.salary_type === "daily" && shiftEarned > 0
-                                        ? Math.max(0, shiftEarned - paidThisMonth)
-                                        : Number(employee.salary_amount);
+                                    setPayExpectedSalary(pendingSalary);
                                     payForm.reset({
                                       employee_id: employee.id,
-                                      salary_month: selectedMonth,
-                                      amount: defaultGross,
-                                      advance_deducted: Math.min(openAdvance, defaultGross),
-                                      additional_deductions: monthDeductions,
-                                      payment_date: format(new Date(), "yyyy-MM-dd"),
+                                      salary_month:
+                                        cycleMode === "weekly"
+                                          ? week.weekEnd.slice(0, 7)
+                                          : selectedMonth,
+                                      amount: pendingSalary > 0 ? pendingSalary : 0,
+                                      advance_deducted: 0,
+                                      additional_deductions: periodDeductions,
+                                      payment_date: todayStr,
                                       payment_method: "bank_transfer",
                                       reference_number: "",
                                       remarks:
-                                        employee.salary_type === "daily" && totalShifts > 0
-                                          ? `Shift attendance (${totalShifts} shifts in ${selectedMonth})`
-                                          : "",
+                                        cycleMode === "weekly"
+                                          ? `Weekend payout (${week.label}) • ${totalShifts} shifts`
+                                          : `Monthly payout (${selectedMonth})`,
                                     });
                                     setPayOpen(true);
                                   }}
@@ -463,7 +678,7 @@ export function SalariesPage() {
         </TabsContent>
 
         <TabsContent value="payments">
-          <Card>
+          <Card className="rounded-2xl">
             <CardHeader>
               <CardTitle>Salary Payment Audit Trail</CardTitle>
             </CardHeader>
@@ -473,12 +688,12 @@ export function SalariesPage() {
                   <TableRow>
                     <TableHead>Date</TableHead>
                     <TableHead>Employee</TableHead>
-                    <TableHead>Month</TableHead>
-                    <TableHead>Gross</TableHead>
-                    <TableHead>Advance Deducted</TableHead>
-                    <TableHead>Other Deductions</TableHead>
-                    <TableHead>Net Paid</TableHead>
-                    <TableHead>Method / Ref</TableHead>
+                    <TableHead>Period</TableHead>
+                    <TableHead>Salary Settled</TableHead>
+                    <TableHead>Advance Retaken</TableHead>
+                    <TableHead>Extra → Advance</TableHead>
+                    <TableHead>Cash Paid</TableHead>
+                    <TableHead>Method</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -490,15 +705,30 @@ export function SalariesPage() {
                         <TableCell className="text-xs font-medium">
                           {emp ? `${emp.employee_code} • ${emp.full_name}` : p.employee_id}
                         </TableCell>
-                        <TableCell className="text-xs">{p.salary_month}</TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant="outline" className="capitalize">
+                            {p.pay_period_type || "monthly"}
+                          </Badge>{" "}
+                          {p.period_start && p.period_end
+                            ? `${formatDate(p.period_start, "dd MMM")}–${formatDate(p.period_end, "dd MMM")}`
+                            : p.salary_month}
+                        </TableCell>
                         <TableCell className="text-xs">{formatCurrency(p.amount)}</TableCell>
                         <TableCell className="text-xs">{formatCurrency(p.advance_deducted)}</TableCell>
-                        <TableCell className="text-xs">{formatCurrency(p.additional_deductions)}</TableCell>
-                        <TableCell className="text-xs font-semibold text-emerald-500">
+                        <TableCell className="text-xs">
+                          {Number(p.overpaid_to_advance || 0) > 0 ? (
+                            <Badge variant="info">
+                              +{formatCurrency(p.overpaid_to_advance)} Advance
+                            </Badge>
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                           {formatCurrency(p.net_paid)}
                         </TableCell>
                         <TableCell className="text-xs uppercase">
-                          {p.payment_method.replace("_", " ")} {p.reference_number ? `• ${p.reference_number}` : ""}
+                          {p.payment_method.replace("_", " ")}
                         </TableCell>
                       </TableRow>
                     );
@@ -510,46 +740,139 @@ export function SalariesPage() {
         </TabsContent>
 
         <TabsContent value="advances">
-          <Card>
-            <CardHeader>
-              <CardTitle>Salary Advances Ledger</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Employee</TableHead>
-                    <TableHead>Advance Amount</TableHead>
-                    <TableHead>Remaining Balance</TableHead>
-                    <TableHead>Method</TableHead>
-                    <TableHead>Remarks</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {advances.map((a) => {
-                    const emp = employees.find((e) => e.id === a.employee_id);
-                    return (
-                      <TableRow key={a.id}>
-                        <TableCell className="text-xs">{formatDate(a.advance_date)}</TableCell>
-                        <TableCell className="text-xs font-medium">
-                          {emp ? `${emp.employee_code} • ${emp.full_name}` : a.employee_id}
-                        </TableCell>
-                        <TableCell className="text-xs">{formatCurrency(a.amount)}</TableCell>
-                        <TableCell className="text-xs font-semibold text-amber-500">
-                          {formatCurrency(a.remaining_amount)}
-                        </TableCell>
-                        <TableCell className="text-xs uppercase">
-                          {a.payment_method.replace("_", " ")}
-                        </TableCell>
-                        <TableCell className="text-xs">{a.remarks || "—"}</TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <div className="space-y-6">
+            <Card className="rounded-2xl">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle>Employee Open Advance Balances</CardTitle>
+                  <CardDescription>
+                    Retake advances during weekend salary payout or settle directly in full anytime.
+                  </CardDescription>
+                </div>
+                {canManage && (
+                  <Button size="sm" onClick={() => setAdvOpen(true)}>
+                    <Plus className="h-4 w-4" />
+                    Give Advance
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Employee</TableHead>
+                      <TableHead>Total Advances Given</TableHead>
+                      <TableHead>Open Remaining Balance</TableHead>
+                      {canManage && <TableHead className="text-right">Action</TableHead>}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {employees.map((emp) => {
+                      const empAdv = advances.filter((a) => a.employee_id === emp.id);
+                      const totalGiven = empAdv.reduce((s, a) => s + Number(a.amount || 0), 0);
+                      const openRem = empAdv.reduce(
+                        (s, a) => s + Number(a.remaining_amount || 0),
+                        0
+                      );
+                      if (totalGiven === 0 && openRem === 0) return null;
+                      return (
+                        <TableRow key={emp.id}>
+                          <TableCell className="text-xs font-medium">
+                            {emp.employee_code} • {emp.full_name}
+                          </TableCell>
+                          <TableCell className="text-xs">{formatCurrency(totalGiven)}</TableCell>
+                          <TableCell className="text-sm font-bold text-amber-600 dark:text-amber-400">
+                            {formatCurrency(openRem)}
+                          </TableCell>
+                          {canManage && (
+                            <TableCell className="text-right">
+                              {openRem > 0 ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setSettleTarget({ employee: emp, openAdvance: openRem });
+                                    setSettleAmount(String(openRem));
+                                  }}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                                  Settle Advance
+                                </Button>
+                              ) : (
+                                <Badge variant="success">Fully Settled</Badge>
+                              )}
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+
+            <Card className="rounded-2xl">
+              <CardHeader>
+                <CardTitle>Advances & Direct Settlements Ledger</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-6 lg:grid-cols-2">
+                <div>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Advances Issued ({advances.length})
+                  </h4>
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {advances.map((a) => {
+                      const emp = employees.find((e) => e.id === a.employee_id);
+                      return (
+                        <div key={a.id} className="rounded-xl border border-border p-3 text-xs">
+                          <div className="flex justify-between font-semibold">
+                            <span>{emp?.full_name || a.employee_id}</span>
+                            <span>{formatCurrency(a.amount)}</span>
+                          </div>
+                          <p className="mt-0.5 text-muted-foreground">
+                            {formatDate(a.advance_date)} • Remaining:{" "}
+                            <strong className="text-amber-600 dark:text-amber-400">
+                              {formatCurrency(a.remaining_amount)}
+                            </strong>
+                          </p>
+                          {a.remarks && <p className="mt-0.5 text-muted-foreground">{a.remarks}</p>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Direct Advance Settlements ({repayments.length})
+                  </h4>
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {repayments.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No direct settlements recorded yet.</p>
+                    ) : (
+                      repayments.map((r) => {
+                        const emp = employees.find((e) => e.id === r.employee_id);
+                        return (
+                          <div key={r.id} className="rounded-xl border border-border p-3 text-xs">
+                            <div className="flex justify-between font-semibold">
+                              <span>{emp?.full_name || r.employee_id}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                -{formatCurrency(r.amount)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-muted-foreground">
+                              {formatDate(r.repayment_date)} • {r.payment_method}
+                              {r.remarks ? ` • ${r.remarks}` : ""}
+                            </p>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
       </Tabs>
 
@@ -557,49 +880,106 @@ export function SalariesPage() {
       <Dialog open={payOpen} onOpenChange={setPayOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record Salary Payment</DialogTitle>
+            <DialogTitle>
+              Record {cycleMode === "weekly" ? "Weekend" : "Monthly"} Salary Payment
+            </DialogTitle>
             <DialogDescription>
-              Duplicate monthly salary payments are blocked at the database level.
+              Retake advance if needed, or pay extra — any overpayment above salary automatically creates an Employee Advance.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={payForm.handleSubmit((v) => payMutation.mutate(v))} className="space-y-3">
             <div className="space-y-1.5">
               <Label>Employee</Label>
               <Select
-                value={payForm.watch("employee_id")}
+                value={watchPayEmpId}
                 onValueChange={(v) => {
                   payForm.setValue("employee_id", v);
-                  const emp = employees.find((e) => e.id === v);
-                  if (emp) payForm.setValue("amount", Number(emp.salary_amount));
+                  const row = accountRows.find((r) => r.employee.id === v);
+                  if (row) {
+                    setPayExpectedSalary(row.pendingSalary);
+                    payForm.setValue("amount", row.pendingSalary > 0 ? row.pendingSalary : 0);
+                    payForm.setValue("advance_deducted", 0);
+                  }
                 }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Select employee" />
                 </SelectTrigger>
                 <SelectContent>
-                  {employees.map((e) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.employee_code} • {e.full_name} ({formatCurrency(e.salary_amount)}/{e.salary_type})
+                  {accountRows.map((r) => (
+                    <SelectItem key={r.employee.id} value={r.employee.id}>
+                      {r.employee.employee_code} • {r.employee.full_name} (Pending:{" "}
+                      {formatCurrency(r.pendingSalary)})
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Salary Month</Label>
-                <Input type="month" {...payForm.register("salary_month")} />
+
+            {watchPayEmpId && (
+              <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span>Period Salary Due:</span>
+                  <strong>{formatCurrency(payExpectedSalary)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Employee Open Advance:</span>
+                  <strong className="text-amber-600 dark:text-amber-400">
+                    {formatCurrency(selectedEmpOpenAdvance)}
+                  </strong>
+                </div>
+                {selectedEmpOpenAdvance > 0 && (
+                  <div className="flex gap-2 pt-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => {
+                        payForm.setValue("advance_deducted", 0);
+                        payForm.setValue("amount", payExpectedSalary);
+                      }}
+                    >
+                      Keep Advance (Deduct ₹0)
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => {
+                        const ded = Math.min(selectedEmpOpenAdvance, payExpectedSalary);
+                        payForm.setValue("advance_deducted", ded);
+                        payForm.setValue("amount", Math.max(0, payExpectedSalary - ded));
+                      }}
+                    >
+                      Retake Max / Settle Advance
+                    </Button>
+                  </div>
+                )}
               </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Payment Date</Label>
                 <Input type="date" {...payForm.register("payment_date")} />
               </div>
               <div className="space-y-1.5">
-                <Label>Gross Amount (INR)</Label>
+                <Label>Expected Salary Due (INR)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={payExpectedSalary}
+                  onChange={(e) => setPayExpectedSalary(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Cash / Bank Amount Paid (INR)</Label>
                 <Input type="number" step="0.01" {...payForm.register("amount")} />
               </div>
               <div className="space-y-1.5">
-                <Label>Advance Deduction (INR)</Label>
+                <Label>Advance Retaken (INR)</Label>
                 <Input type="number" step="0.01" {...payForm.register("advance_deducted")} />
               </div>
               <div className="space-y-1.5">
@@ -610,7 +990,7 @@ export function SalariesPage() {
                 <Label>Payment Method</Label>
                 <Select
                   value={payForm.watch("payment_method")}
-                  onValueChange={(v) => payForm.setValue("payment_method", v as any)}
+                  onValueChange={(v) => payForm.setValue("payment_method", v as PaymentMethod)}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -625,6 +1005,18 @@ export function SalariesPage() {
                 </Select>
               </div>
             </div>
+
+            {overpaymentPreview.overpaidToAdvance > 0 && (
+              <div className="rounded-xl border border-cobalt-600/30 bg-cobalt-600/10 p-3 text-xs text-foreground">
+                Extra{" "}
+                <strong className="text-cobalt-600 dark:text-cobalt-400">
+                  {formatCurrency(overpaymentPreview.overpaidToAdvance)}
+                </strong>{" "}
+                paid above salary due will automatically be recorded as an{" "}
+                <strong>Employee Advance</strong>.
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <Label>Reference Number</Label>
               <Input {...payForm.register("reference_number")} />
@@ -638,18 +1030,21 @@ export function SalariesPage() {
                 Cancel
               </Button>
               <Button type="submit" disabled={payMutation.isPending}>
-                {payMutation.isPending ? "Recording..." : "Record Salary Payment"}
+                {payMutation.isPending ? "Recording..." : "Record Payment"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* Advance Modal */}
+      {/* Give Advance Modal */}
       <Dialog open={advOpen} onOpenChange={setAdvOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record Salary Advance</DialogTitle>
+            <DialogTitle>Give Employee Advance</DialogTitle>
+            <DialogDescription>
+              Can be retaken from future weekend salary payouts or settled directly in full.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={advForm.handleSubmit((v) => advMutation.mutate(v))} className="space-y-3">
             <div className="space-y-1.5">
@@ -672,13 +1067,31 @@ export function SalariesPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Amount (INR)</Label>
+                <Label>Advance Amount (INR)</Label>
                 <Input type="number" step="0.01" {...advForm.register("amount")} />
               </div>
               <div className="space-y-1.5">
                 <Label>Advance Date</Label>
                 <Input type="date" {...advForm.register("advance_date")} />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Payment Method</Label>
+              <Select
+                value={advForm.watch("payment_method")}
+                onValueChange={(v) => advForm.setValue("payment_method", v as PaymentMethod)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                  <SelectItem value="upi">UPI</SelectItem>
+                  <SelectItem value="cheque">Cheque</SelectItem>
+                  <SelectItem value="other">Other</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label>Remarks</Label>
@@ -696,11 +1109,80 @@ export function SalariesPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Settle Advance Directly Modal */}
+      <Dialog open={Boolean(settleTarget)} onOpenChange={(o) => !o && setSettleTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Settle Advance • {settleTarget?.employee.full_name}</DialogTitle>
+            <DialogDescription>
+              Open Advance Balance: {formatCurrency(settleTarget?.openAdvance)}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label>Settlement Amount (INR)</Label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => setSettleAmount(String(settleTarget?.openAdvance || 0))}
+              >
+                Settle Full Balance
+              </Button>
+            </div>
+            <Input
+              type="number"
+              step="0.01"
+              value={settleAmount}
+              onChange={(e) => setSettleAmount(e.target.value)}
+            />
+            <div className="space-y-1.5">
+              <Label>Method</Label>
+              <Select
+                value={settleMethod}
+                onValueChange={(v) => setSettleMethod(v as PaymentMethod)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="upi">UPI</SelectItem>
+                  <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                  <SelectItem value="cheque">Cheque</SelectItem>
+                  <SelectItem value="other">Other</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Reference Number</Label>
+              <Input value={settleRef} onChange={(e) => setSettleRef(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Remarks</Label>
+              <Input value={settleRemarks} onChange={(e) => setSettleRemarks(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSettleTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => settleMutation.mutate()}
+              disabled={!settleAmount || Number(settleAmount) <= 0 || settleMutation.isPending}
+            >
+              {settleMutation.isPending ? "Settling..." : "Confirm Settlement"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Additional Deduction Modal */}
       <Dialog open={dedOpen} onOpenChange={setDedOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Record Salary Deduction ({selectedMonth})</DialogTitle>
+            <DialogTitle>Record Salary Deduction</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
@@ -755,13 +1237,13 @@ export function SalariesPage() {
           <form onSubmit={handleSaveRate} className="space-y-3">
             <div className="space-y-1.5">
               <Label>Salary Type</Label>
-              <Select value={rateType} onValueChange={(v) => setRateType(v as any)}>
+              <Select value={rateType} onValueChange={(v) => setRateType(v as "daily" | "monthly")}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="daily">Daily Wage (Shift Multiplier)</SelectItem>
                   <SelectItem value="monthly">Monthly Salary</SelectItem>
-                  <SelectItem value="daily">Daily Wage</SelectItem>
                 </SelectContent>
               </Select>
             </div>

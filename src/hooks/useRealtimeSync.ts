@@ -47,6 +47,7 @@ export function useRealtimeSync() {
         { event: "*", schema: "public", table: "employee_attendance" },
         () => {
           queryClient.invalidateQueries({ queryKey: ["attendance-day"] });
+          queryClient.invalidateQueries({ queryKey: ["attendance-week"] });
           queryClient.invalidateQueries({ queryKey: ["attendance-month"] });
           queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
         }

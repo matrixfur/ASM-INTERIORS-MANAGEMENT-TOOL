@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import type { Employee } from "@/types/database";
+import type { DeletedEmployee, Employee } from "@/types/database";
 
 export async function listEmployees(includeArchived = false): Promise<Employee[]> {
   let query = supabase.from("employees").select("*").order("created_at", { ascending: false });
@@ -93,6 +93,26 @@ export async function softDeleteEmployee(employeeId: string) {
     .eq("id", employeeId);
 
   if (error) throw error;
+}
+
+export async function permanentlyDeleteEmployee(employeeId: string, reason?: string) {
+  const { data, error } = await supabase.rpc("permanently_delete_employee", {
+    p_employee_id: employeeId,
+    p_reason: reason?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as DeletedEmployee;
+}
+
+export async function listDeletedEmployees(): Promise<DeletedEmployee[]> {
+  const { data, error } = await supabase
+    .from("deleted_employees")
+    .select("*")
+    .order("deleted_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as DeletedEmployee[];
 }
 
 export async function fetchEmployeeHistory(employeeId: string) {

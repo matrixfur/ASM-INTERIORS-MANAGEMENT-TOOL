@@ -49,7 +49,7 @@ export interface ManagerPermissions {
   updated_at: string;
 }
 
-export type ShiftMultiplier = 0 | 1 | 1.5 | 2 | 2.5 | 3;
+export type ShiftMultiplier = number;
 
 export interface EmployeeAttendance {
   id: string;
@@ -141,8 +141,59 @@ export interface SalaryPayment {
   reference_number: string | null;
   idempotency_key: string;
   remarks: string | null;
+  pay_period_type: "weekly" | "monthly" | "custom";
+  period_start: string | null;
+  period_end: string | null;
+  expected_salary: number;
+  overpaid_to_advance: number;
   created_by: string;
   created_at: string;
+}
+
+export interface SalaryAdvanceRepayment {
+  id: string;
+  employee_id: string;
+  amount: number;
+  repayment_date: string;
+  payment_method: PaymentMethod;
+  reference_number: string | null;
+  remarks: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface DeletedEmployee {
+  id: string;
+  original_employee_id: string;
+  employee_code: string;
+  full_name: string;
+  phone: string;
+  address: string | null;
+  designation: string;
+  joining_date: string;
+  employment_type: EmploymentType;
+  salary_type: SalaryType;
+  salary_amount: number;
+  notes: string | null;
+  deletion_reason: string | null;
+  total_shifts_worked: number;
+  total_salary_paid: number;
+  total_advances_taken: number;
+  outstanding_advance_at_deletion: number;
+  attendance_history: EmployeeAttendance[];
+  salary_payments_history: SalaryPayment[];
+  salary_advances_history: SalaryAdvance[];
+  salary_deductions_history: SalaryDeduction[];
+  projects_history: Array<{
+    project_id: string;
+    order_code: string;
+    project_name: string;
+    current_status: string;
+    role_on_project: string | null;
+    assigned_at: string;
+  }>;
+  deleted_by: string | null;
+  deleted_at: string;
 }
 
 export interface SalaryAdvance {
