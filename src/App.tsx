@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+import { AttendancePage } from "@/features/attendance/AttendancePage";
 import { CompanyAccountsPage } from "@/features/accounts/CompanyAccountsPage";
 import { FinancialAnalyticsPage } from "@/features/accounts/FinancialAnalyticsPage";
 import { LoginPage } from "@/features/authentication/LoginPage";
@@ -59,6 +60,7 @@ export default function App() {
               <Route index element={<OwnerDashboardPage />} />
               <Route path="managers" element={<ManagersPage />} />
               <Route path="employees" element={<EmployeesPage />} />
+              <Route path="attendance" element={<AttendancePage />} />
               <Route path="employee-requests" element={<EmployeeRequestsPage />} />
               <Route path="salaries" element={<SalariesPage />} />
               <Route path="orders" element={<OrdersPage />} />
@@ -78,6 +80,9 @@ export default function App() {
               <Route index element={<ManagerDashboardPage />} />
               <Route element={<ProtectedRoute requiredPermission="can_view_employees" />}>
                 <Route path="employees" element={<EmployeesPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="can_view_attendance" />}>
+                <Route path="attendance" element={<AttendancePage />} />
               </Route>
               <Route element={<ProtectedRoute requiredPermission="can_submit_employee_requests" />}>
                 <Route path="employee-requests" element={<EmployeeRequestsPage />} />

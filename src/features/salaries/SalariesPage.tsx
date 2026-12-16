@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { summarizeEmployeeMonthAttendance } from "@/lib/attendanceUtils";
 import { salaryAdvanceSchema, salaryPaymentSchema } from "@/lib/validations";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
@@ -86,6 +87,7 @@ export function SalariesPage() {
   const payments = data?.payments ?? [];
   const advances = data?.advances ?? [];
   const deductions = data?.deductions ?? [];
+  const attendance = data?.attendance ?? [];
 
   const accountRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -110,20 +112,30 @@ export function SalariesPage() {
           .filter((d) => d.employee_id === emp.id && d.salary_month === selectedMonth)
           .reduce((sum, d) => sum + Number(d.amount || 0), 0);
 
-        const pendingSalary =
-          emp.salary_type === "monthly"
-            ? Math.max(0, Number(emp.salary_amount) - paidThisMonth - monthDeductions)
-            : 0;
+        const shiftSummary = summarizeEmployeeMonthAttendance(
+          attendance,
+          emp.id,
+          selectedMonth
+        );
+
+        const accruedSalary =
+          emp.salary_type === "daily"
+            ? shiftSummary.totalEarned
+            : Number(emp.salary_amount);
+
+        const pendingSalary = Math.max(0, accruedSalary - paidThisMonth - monthDeductions);
 
         return {
           employee: emp,
           paidThisMonth,
           openAdvance,
           monthDeductions,
+          totalShifts: shiftSummary.totalShifts,
+          shiftEarned: shiftSummary.totalEarned,
           pendingSalary,
         };
       });
-  }, [employees, payments, advances, deductions, selectedMonth, search]);
+  }, [employees, payments, advances, deductions, attendance, selectedMonth, search]);
 
   const payForm = useForm<PaymentForm>({
     resolver: zodResolver(salaryPaymentSchema),
@@ -228,6 +240,8 @@ export function SalariesPage() {
         { header: "Designation", accessor: (r) => r.employee.designation },
         { header: "Salary Type", accessor: (r) => r.employee.salary_type },
         { header: "Base Rate (INR)", accessor: (r) => Number(r.employee.salary_amount) },
+        { header: "Shifts Worked", accessor: (r) => r.totalShifts },
+        { header: "Shift Earned (INR)", accessor: (r) => r.shiftEarned },
         { header: "Open Advance (INR)", accessor: (r) => r.openAdvance },
         { header: "Deductions (INR)", accessor: (r) => r.monthDeductions },
         { header: "Net Paid (INR)", accessor: (r) => r.paidThisMonth },
@@ -247,6 +261,8 @@ export function SalariesPage() {
         { header: "Employee", accessor: (r) => r.employee.full_name },
         { header: "Type", accessor: (r) => r.employee.salary_type },
         { header: "Base Rate", accessor: (r) => formatCurrency(r.employee.salary_amount) },
+        { header: "Shifts", accessor: (r) => r.totalShifts },
+        { header: "Shift Earned", accessor: (r) => formatCurrency(r.shiftEarned) },
         { header: "Open Advance", accessor: (r) => formatCurrency(r.openAdvance) },
         { header: "Net Paid", accessor: (r) => formatCurrency(r.paidThisMonth) },
         { header: "Pending", accessor: (r) => formatCurrency(r.pendingSalary) },
@@ -341,6 +357,8 @@ export function SalariesPage() {
                       <TableHead>Employee</TableHead>
                       <TableHead>Basis</TableHead>
                       <TableHead>Base Rate</TableHead>
+                      <TableHead>Shifts ({selectedMonth})</TableHead>
+                      <TableHead>Shift Earned</TableHead>
                       <TableHead>Open Advance</TableHead>
                       <TableHead>Month Deductions</TableHead>
                       <TableHead>Paid ({selectedMonth})</TableHead>
@@ -350,7 +368,15 @@ export function SalariesPage() {
                   </TableHeader>
                   <TableBody>
                     {accountRows.map(
-                      ({ employee, paidThisMonth, openAdvance, monthDeductions, pendingSalary }) => (
+                      ({
+                        employee,
+                        paidThisMonth,
+                        openAdvance,
+                        monthDeductions,
+                        totalShifts,
+                        shiftEarned,
+                        pendingSalary,
+                      }) => (
                         <TableRow key={employee.id}>
                           <TableCell>
                             <p className="font-medium">{employee.full_name}</p>
@@ -366,6 +392,12 @@ export function SalariesPage() {
                           <TableCell className="font-medium">
                             {formatCurrency(employee.salary_amount)}
                           </TableCell>
+                          <TableCell className="text-xs font-semibold">
+                            {totalShifts > 0 ? `${totalShifts} shifts` : "—"}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium text-cobalt-600 dark:text-cobalt-400">
+                            {formatCurrency(shiftEarned)}
+                          </TableCell>
                           <TableCell className={openAdvance > 0 ? "text-amber-500 font-medium" : ""}>
                             {formatCurrency(openAdvance)}
                           </TableCell>
@@ -374,7 +406,7 @@ export function SalariesPage() {
                             {formatCurrency(paidThisMonth)}
                           </TableCell>
                           <TableCell className={pendingSalary > 0 ? "text-primary font-semibold" : ""}>
-                            {employee.salary_type === "monthly" ? formatCurrency(pendingSalary) : "Per Day"}
+                            {formatCurrency(pendingSalary)}
                           </TableCell>
                           {canManage && (
                             <TableCell className="text-right">
@@ -394,16 +426,23 @@ export function SalariesPage() {
                                 <Button
                                   size="sm"
                                   onClick={() => {
+                                    const defaultGross =
+                                      employee.salary_type === "daily" && shiftEarned > 0
+                                        ? Math.max(0, shiftEarned - paidThisMonth)
+                                        : Number(employee.salary_amount);
                                     payForm.reset({
                                       employee_id: employee.id,
                                       salary_month: selectedMonth,
-                                      amount: Number(employee.salary_amount),
-                                      advance_deducted: Math.min(openAdvance, Number(employee.salary_amount)),
+                                      amount: defaultGross,
+                                      advance_deducted: Math.min(openAdvance, defaultGross),
                                       additional_deductions: monthDeductions,
                                       payment_date: format(new Date(), "yyyy-MM-dd"),
                                       payment_method: "bank_transfer",
                                       reference_number: "",
-                                      remarks: "",
+                                      remarks:
+                                        employee.salary_type === "daily" && totalShifts > 0
+                                          ? `Shift attendance (${totalShifts} shifts in ${selectedMonth})`
+                                          : "",
                                     });
                                     setPayOpen(true);
                                   }}

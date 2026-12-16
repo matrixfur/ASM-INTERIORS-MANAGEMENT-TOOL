@@ -6,6 +6,7 @@ import {
   BarChart3,
   Briefcase,
   Building2,
+  CalendarCheck2,
   ClipboardList,
   CreditCard,
   FileSpreadsheet,
@@ -67,6 +68,7 @@ export function AppShell() {
         { label: "Projects", to: "/owner/projects", icon: FolderKanban },
         { label: "Managers", to: "/owner/managers", icon: ShieldCheck },
         { label: "Employees", to: "/owner/employees", icon: Users },
+        { label: "Attendance", to: "/owner/attendance", icon: CalendarCheck2 },
         { label: "Requests", to: "/owner/employee-requests", icon: UserCheck },
         { label: "Salaries", to: "/owner/salaries", icon: Wallet },
         { label: "Accounts", to: "/owner/accounts", icon: Building2 },
@@ -82,6 +84,9 @@ export function AppShell() {
     ];
     if (hasPermission("can_view_employees")) {
       items.push({ label: "Employees", to: "/manager/employees", icon: Users });
+    }
+    if (hasPermission("can_view_attendance") || hasPermission("can_mark_attendance")) {
+      items.push({ label: "Attendance", to: "/manager/attendance", icon: CalendarCheck2 });
     }
     if (hasPermission("can_submit_employee_requests")) {
       items.push({ label: "Requests", to: "/manager/employee-requests", icon: UserCheck });

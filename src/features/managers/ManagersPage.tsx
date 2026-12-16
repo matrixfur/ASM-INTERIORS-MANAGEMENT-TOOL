@@ -74,6 +74,16 @@ const PERMISSION_FLAGS: Array<{
   { key: "can_edit_projects", label: "Project Editing", desc: "Update project statuses & remarks" },
   { key: "can_view_projects", label: "Project Viewing", desc: "View assigned & created projects" },
   { key: "can_assign_employees", label: "Employee Assignment", desc: "Assign employees to orders/projects" },
+  {
+    key: "can_view_attendance",
+    label: "Attendance Viewing",
+    desc: "View daily & monthly shift attendance records",
+  },
+  {
+    key: "can_mark_attendance",
+    label: "Shift Attendance Marking",
+    desc: "Mark employee shifts (1, 1.5, 2, 2.5, 3) & sync daily wages",
+  },
   { key: "can_access_reports", label: "Report Access", desc: "View & export permitted reports" },
 ];
 
@@ -463,6 +473,8 @@ export function ManagersPage() {
                             can_view_projects: false,
                             can_assign_employees: false,
                             can_access_reports: false,
+                            can_view_attendance: false,
+                            can_mark_attendance: false,
                             updated_at: "",
                           }),
                           [flag.key]: val,

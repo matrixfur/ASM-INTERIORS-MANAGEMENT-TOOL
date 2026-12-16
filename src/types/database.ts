@@ -44,7 +44,28 @@ export interface ManagerPermissions {
   can_view_projects: boolean;
   can_assign_employees: boolean;
   can_access_reports: boolean;
+  can_view_attendance: boolean;
+  can_mark_attendance: boolean;
   updated_at: string;
+}
+
+export type ShiftMultiplier = 0 | 1 | 1.5 | 2 | 2.5 | 3;
+
+export interface EmployeeAttendance {
+  id: string;
+  employee_id: string;
+  attendance_date: string;
+  salary_month: string;
+  shift_multiplier: ShiftMultiplier;
+  daily_rate_snapshot: number;
+  earned_amount: number;
+  project_id: string | null;
+  notes: string | null;
+  marked_by: string;
+  created_at: string;
+  updated_at: string;
+  employee?: Pick<Employee, "id" | "employee_code" | "full_name" | "designation" | "salary_type" | "salary_amount"> | null;
+  project?: { id: string; order_code: string; project_name: string } | null;
 }
 
 export interface ManagerWithPermissions extends Profile {

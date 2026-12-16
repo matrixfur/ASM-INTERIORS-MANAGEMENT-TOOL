@@ -26,6 +26,8 @@ export function ManagerDashboardPage() {
     permissions?.can_edit_projects && "Update Projects",
     permissions?.can_view_projects && "View Projects",
     permissions?.can_assign_employees && "Assign Employees",
+    permissions?.can_view_attendance && "View Attendance",
+    permissions?.can_mark_attendance && "Mark Shift Attendance",
     permissions?.can_access_reports && "Access Reports",
   ].filter(Boolean) as string[];
 

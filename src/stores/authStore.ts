@@ -28,6 +28,8 @@ const RESTRICTED_PERMISSIONS: ManagerPermissions = {
   can_view_projects: false,
   can_assign_employees: false,
   can_access_reports: false,
+  can_view_attendance: false,
+  can_mark_attendance: false,
   updated_at: "",
 };
 
@@ -155,6 +157,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!permissions) return false;
     if (key === "can_view_salaries") {
       return permissions.can_view_salaries || permissions.can_manage_salaries;
+    }
+    if (key === "can_view_attendance") {
+      return permissions.can_view_attendance || permissions.can_mark_attendance;
     }
     if (key === "can_view_projects") {
       return (

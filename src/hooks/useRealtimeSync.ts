@@ -44,6 +44,15 @@ export function useRealtimeSync() {
       )
       .on(
         "postgres_changes",
+        { event: "*", schema: "public", table: "employee_attendance" },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["attendance-day"] });
+          queryClient.invalidateQueries({ queryKey: ["attendance-month"] });
+          queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+        }
+      )
+      .on(
+        "postgres_changes",
         { event: "INSERT", schema: "public", table: "notifications" },
         (payload) => {
           const row = payload.new as {

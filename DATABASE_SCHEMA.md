@@ -4,6 +4,7 @@ All database objects live in `supabase/migrations/`:
 - `0001_initial_schema.sql` — Tables, sequences, constraints, indexes, triggers, and seed lookup data.
 - `0002_rls_and_security.sql` — Security helper functions, privilege-escalation guards, RLS policies, and Storage policies.
 - `0003_business_rpcs.sql` — Atomic `SECURITY DEFINER` RPCs and `supabase_realtime` publication setup.
+- `0004_employee_shifts.sql` — Shift-based employee attendance (`0, 1, 1.5, 2, 2.5, 3`), Manager attendance permissions, and `upsert_employee_attendance` RPC.
 
 ## Core Tables & Relationships
 

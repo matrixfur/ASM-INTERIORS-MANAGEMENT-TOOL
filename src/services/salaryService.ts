@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { generateIdempotencyKey } from "@/lib/utils";
 import type {
+  EmployeeAttendance,
   EmployeeSalarySetting,
   PaymentMethod,
   SalaryAdvance,
@@ -9,17 +10,19 @@ import type {
 } from "@/types/database";
 
 export async function listSalaryAccountsOverview() {
-  const [empRes, settingsRes, paymentsRes, advancesRes, deductionsRes] = await Promise.all([
-    supabase
-      .from("employees")
-      .select("*")
-      .is("deleted_at", null)
-      .order("full_name", { ascending: true }),
-    supabase.from("employee_salary_settings").select("*"),
-    supabase.from("salary_payments").select("*").order("payment_date", { ascending: false }),
-    supabase.from("salary_advances").select("*").order("advance_date", { ascending: false }),
-    supabase.from("salary_deductions").select("*").order("deduction_date", { ascending: false }),
-  ]);
+  const [empRes, settingsRes, paymentsRes, advancesRes, deductionsRes, attendanceRes] =
+    await Promise.all([
+      supabase
+        .from("employees")
+        .select("*")
+        .is("deleted_at", null)
+        .order("full_name", { ascending: true }),
+      supabase.from("employee_salary_settings").select("*"),
+      supabase.from("salary_payments").select("*").order("payment_date", { ascending: false }),
+      supabase.from("salary_advances").select("*").order("advance_date", { ascending: false }),
+      supabase.from("salary_deductions").select("*").order("deduction_date", { ascending: false }),
+      supabase.from("employee_attendance").select("*").order("attendance_date", { ascending: false }),
+    ]);
 
   if (empRes.error) throw empRes.error;
   return {
@@ -28,6 +31,7 @@ export async function listSalaryAccountsOverview() {
     payments: (paymentsRes.data ?? []) as SalaryPayment[],
     advances: (advancesRes.data ?? []) as SalaryAdvance[],
     deductions: (deductionsRes.data ?? []) as SalaryDeduction[],
+    attendance: (attendanceRes.data ?? []) as EmployeeAttendance[],
   };
 }
 
