@@ -1,0 +1,4 @@
+project_id = "jhgzvbetosvcryubuonp"
+
+[functions.manage-manager-account]
+verify_jwt = false

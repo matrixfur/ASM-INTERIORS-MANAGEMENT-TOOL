@@ -1,0 +1,73 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --background: 225 33% 97%;
+    --foreground: 240 12% 8%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 12% 8%;
+    --primary: 234 100% 52%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 225 22% 93%;
+    --secondary-foreground: 240 12% 10%;
+    --muted: 225 20% 94%;
+    --muted-foreground: 225 10% 45%;
+    --accent: 234 100% 96%;
+    --accent-foreground: 234 100% 46%;
+    --destructive: 0 76% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 225 18% 89%;
+    --input: 225 18% 86%;
+    --ring: 234 100% 52%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --background: 240 12% 6%;
+    --foreground: 220 20% 97%;
+    --card: 240 10% 10%;
+    --card-foreground: 220 20% 97%;
+    --primary: 232 100% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 8% 16%;
+    --secondary-foreground: 220 20% 96%;
+    --muted: 240 8% 15%;
+    --muted-foreground: 225 10% 64%;
+    --accent: 234 75% 20%;
+    --accent-foreground: 228 100% 80%;
+    --destructive: 0 68% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 8% 19%;
+    --input: 240 8% 20%;
+    --ring: 232 100% 60%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-border rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-muted-foreground/50;
+}
