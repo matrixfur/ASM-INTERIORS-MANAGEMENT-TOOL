@@ -11,6 +11,7 @@ All database objects live in `supabase/migrations/`:
 - `0008_businesses_projects_pollachi.sql` — Businesses Purchase ledger RPCs (`record_business_purchase`, `update_business_purchase`, `delete_business_purchase`, `delete_business_payment`), Interior Project daily progress & percentage/deadline tracking (`progress_percent`, `progress_date`), and Attendance `branch` (`main` | `pollachi`) tracking.
 - `0009_salary_expense_sync.sql` — Automatically posts paid salary (`record_salary_payment`) to Company Accounts → Expenses (`operating_expense` in Cash or UPI) and links `salary_payments.linked_transaction_id`.
 - `0010_business_purchase_calculator.sql` — Adds `product_name`, `quantity`, `unit`, and `rate_per_unit` to `public.loans` and updates Business Purchase RPCs.
+- `0011_manage_labour_advances.sql` — Adds `record_salary_advance` (auto-syncing standalone advances to Accounts Expenses), `update_salary_advance`, `delete_salary_advance`, and `delete_salary_advance_repayment`.
 
 ## Core Tables & Relationships
 

@@ -138,20 +138,58 @@ export async function recordSalaryAdvance(
     reference_number?: string;
     remarks?: string;
   },
-  actorId: string
+  _actorId: string
 ) {
-  const { data, error } = await supabase
-    .from("salary_advances")
-    .insert({
-      ...payload,
-      remaining_amount: payload.amount,
-      created_by: actorId,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc("record_salary_advance", {
+    p_employee_id: payload.employee_id,
+    p_amount: payload.amount,
+    p_advance_date: payload.advance_date,
+    p_payment_method: payload.payment_method,
+    p_reference_number: payload.reference_number || null,
+    p_remarks: payload.remarks || null,
+  });
 
   if (error) throw error;
   return data as SalaryAdvance;
+}
+
+export async function updateSalaryAdvance(payload: {
+  advance_id: string;
+  amount: number;
+  remaining_amount: number;
+  advance_date: string;
+  payment_method: PaymentMethod;
+  reference_number?: string;
+  remarks?: string;
+}) {
+  const { data, error } = await supabase.rpc("update_salary_advance", {
+    p_advance_id: payload.advance_id,
+    p_amount: payload.amount,
+    p_remaining_amount: payload.remaining_amount,
+    p_advance_date: payload.advance_date,
+    p_payment_method: payload.payment_method,
+    p_reference_number: payload.reference_number || null,
+    p_remarks: payload.remarks || null,
+  });
+
+  if (error) throw error;
+  return data as SalaryAdvance;
+}
+
+export async function deleteSalaryAdvance(advanceId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_salary_advance", {
+    p_advance_id: advanceId,
+  });
+
+  if (error) throw error;
+}
+
+export async function deleteSalaryAdvanceRepayment(repaymentId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_salary_advance_repayment", {
+    p_repayment_id: repaymentId,
+  });
+
+  if (error) throw error;
 }
 
 export async function recordSalaryDeduction(

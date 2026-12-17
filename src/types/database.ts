@@ -207,6 +207,7 @@ export interface SalaryAdvance {
   payment_method: PaymentMethod;
   reference_number: string | null;
   remarks: string | null;
+  linked_transaction_id?: string | null;
   created_by: string;
   created_at: string;
 }

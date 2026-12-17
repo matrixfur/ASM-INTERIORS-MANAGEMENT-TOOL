@@ -10,8 +10,10 @@ import {
   Download,
   FileSpreadsheet,
   HandCoins,
+  Pencil,
   Plus,
   Settings2,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -56,15 +58,18 @@ import { salaryAdvanceSchema, salaryPaymentSchema } from "@/lib/validations";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
 import {
+  deleteSalaryAdvance,
+  deleteSalaryAdvanceRepayment,
   listSalaryAccountsOverview,
   recordSalaryAdvance,
   recordSalaryDeduction,
   recordSalaryPayment,
   settleEmployeeAdvance,
+  updateSalaryAdvance,
   upsertEmployeeSalarySettings,
 } from "@/services/salaryService";
 import { useAuthStore } from "@/stores/authStore";
-import type { Employee, PaymentMethod } from "@/types/database";
+import type { Employee, PaymentMethod, SalaryAdvance } from "@/types/database";
 import type { z } from "zod";
 
 type PaymentForm = z.infer<typeof salaryPaymentSchema>;
@@ -94,6 +99,23 @@ export function SalariesPage() {
   const [settleMethod, setSettleMethod] = useState<PaymentMethod>("cash");
   const [settleRef, setSettleRef] = useState("");
   const [settleRemarks, setSettleRemarks] = useState("");
+
+  // Manage / Edit / Delete Labour Advance & Settlements
+  const [advSearch, setAdvSearch] = useState("");
+  const [advStatusFilter, setAdvStatusFilter] = useState<"all" | "open" | "settled">("all");
+  const [editAdvTarget, setEditAdvTarget] = useState<SalaryAdvance | null>(null);
+  const [editAdvAmount, setEditAdvAmount] = useState("");
+  const [editAdvRemaining, setEditAdvRemaining] = useState("");
+  const [editAdvDate, setEditAdvDate] = useState(todayStr);
+  const [editAdvMethod, setEditAdvMethod] = useState<PaymentMethod>("cash");
+  const [editAdvRef, setEditAdvRef] = useState("");
+  const [editAdvRemarks, setEditAdvRemarks] = useState("");
+  const [deleteAdvTarget, setDeleteAdvTarget] = useState<{
+    kind: "advance" | "repayment";
+    id: string;
+    label: string;
+    amount: number;
+  } | null>(null);
 
   const [rateEmployee, setRateEmployee] = useState<Employee | null>(null);
   const [rateType, setRateType] = useState<"daily" | "monthly">("monthly");
@@ -281,12 +303,61 @@ export function SalariesPage() {
   const advMutation = useMutation({
     mutationFn: (vals: AdvanceForm) => recordSalaryAdvance(vals, profile!.id),
     onSuccess: () => {
-      toast.success("Advance paid and recorded on employee's account.");
+      toast.success("Advance paid to labour and recorded in Accounts → Expenses.");
       queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["account-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["financial-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["owner-dashboard"] });
       advForm.reset();
       setAdvOpen(false);
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Advance failed"),
+  });
+
+  const updateAdvMutation = useMutation({
+    mutationFn: () =>
+      updateSalaryAdvance({
+        advance_id: editAdvTarget!.id,
+        amount: Number(editAdvAmount),
+        remaining_amount: Number(editAdvRemaining),
+        advance_date: editAdvDate,
+        payment_method: editAdvMethod,
+        reference_number: editAdvRef || undefined,
+        remarks: editAdvRemarks || undefined,
+      }),
+    onSuccess: () => {
+      toast.success("Labour advance payment updated.");
+      queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["account-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["financial-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["owner-dashboard"] });
+      setEditAdvTarget(null);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to update advance"),
+  });
+
+  const deleteAdvOrRepaymentMutation = useMutation({
+    mutationFn: async () => {
+      if (!deleteAdvTarget) return;
+      if (deleteAdvTarget.kind === "advance") {
+        await deleteSalaryAdvance(deleteAdvTarget.id);
+      } else {
+        await deleteSalaryAdvanceRepayment(deleteAdvTarget.id);
+      }
+    },
+    onSuccess: () => {
+      toast.success(
+        deleteAdvTarget?.kind === "advance"
+          ? "Advance deleted and balances restored."
+          : "Settlement deleted and employee advance balance restored."
+      );
+      queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["account-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["financial-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["owner-dashboard"] });
+      setDeleteAdvTarget(null);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Delete failed"),
   });
 
   const settleMutation = useMutation({
@@ -766,7 +837,7 @@ export function SalariesPage() {
                       <TableHead>Employee</TableHead>
                       <TableHead>Total Advances Given</TableHead>
                       <TableHead>Open Remaining Balance</TableHead>
-                      {canManage && <TableHead className="text-right">Action</TableHead>}
+                      {canManage && <TableHead className="text-right">Manage Actions</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -789,21 +860,41 @@ export function SalariesPage() {
                           </TableCell>
                           {canManage && (
                             <TableCell className="text-right">
-                              {openRem > 0 ? (
+                              <div className="inline-flex flex-wrap justify-end gap-1.5">
                                 <Button
                                   size="sm"
                                   variant="outline"
                                   onClick={() => {
-                                    setSettleTarget({ employee: emp, openAdvance: openRem });
-                                    setSettleAmount(String(openRem));
+                                    advForm.reset({
+                                      employee_id: emp.id,
+                                      amount: 0,
+                                      advance_date: todayStr,
+                                      payment_method: "cash",
+                                      reference_number: "",
+                                      remarks: "",
+                                    });
+                                    setAdvOpen(true);
                                   }}
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                                  Settle Advance
+                                  <Plus className="h-3.5 w-3.5" />
+                                  Pay Advance
                                 </Button>
-                              ) : (
-                                <Badge variant="success">Fully Settled</Badge>
-                              )}
+                                {openRem > 0 ? (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setSettleTarget({ employee: emp, openAdvance: openRem });
+                                      setSettleAmount(String(openRem));
+                                    }}
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                                    Settle Advance
+                                  </Button>
+                                ) : (
+                                  <Badge variant="success">Fully Settled</Badge>
+                                )}
+                              </div>
                             </TableCell>
                           )}
                         </TableRow>
@@ -815,33 +906,146 @@ export function SalariesPage() {
             </Card>
 
             <Card className="rounded-2xl">
-              <CardHeader>
-                <CardTitle>Advances & Direct Settlements Ledger</CardTitle>
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle>Manage Labour Advances & Settlements</CardTitle>
+                  <CardDescription>
+                    Edit paid advance amounts, update remaining balance, settle, or delete entries.
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex rounded-lg border border-border bg-muted/40 p-1">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "open", label: "Open" },
+                        { id: "settled", label: "Settled" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setAdvStatusFilter(f.id)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                          advStatusFilter === f.id
+                            ? "bg-primary text-primary-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <Input
+                    value={advSearch}
+                    onChange={(e) => setAdvSearch(e.target.value)}
+                    placeholder="Filter by labour name..."
+                    className="h-8 w-44 text-xs"
+                  />
+                </div>
               </CardHeader>
               <CardContent className="grid gap-6 lg:grid-cols-2">
                 <div>
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Advances Issued ({advances.length})
+                    Advances Paid to Labour ({advances.length})
                   </h4>
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
-                    {advances.map((a) => {
-                      const emp = employees.find((e) => e.id === a.employee_id);
-                      return (
-                        <div key={a.id} className="rounded-xl border border-border p-3 text-xs">
-                          <div className="flex justify-between font-semibold">
-                            <span>{emp?.full_name || a.employee_id}</span>
-                            <span>{formatCurrency(a.amount)}</span>
+                  <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                    {advances
+                      .filter((a) => {
+                        const rem = Number(a.remaining_amount || 0);
+                        if (advStatusFilter === "open" && rem <= 0) return false;
+                        if (advStatusFilter === "settled" && rem > 0) return false;
+                        const q = advSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        const emp = employees.find((e) => e.id === a.employee_id);
+                        return (
+                          (emp?.full_name || "").toLowerCase().includes(q) ||
+                          (a.remarks || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .map((a) => {
+                        const emp = employees.find((e) => e.id === a.employee_id);
+                        const rem = Number(a.remaining_amount || 0);
+                        return (
+                          <div key={a.id} className="rounded-xl border border-border p-3 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="font-semibold">
+                                  {emp ? `${emp.employee_code} • ${emp.full_name}` : a.employee_id}
+                                </p>
+                                <p className="mt-0.5 text-muted-foreground">
+                                  {formatDate(a.advance_date)} • {a.payment_method.toUpperCase()} •
+                                  Remaining:{" "}
+                                  <strong
+                                    className={
+                                      rem > 0
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : "text-emerald-500"
+                                    }
+                                  >
+                                    {rem > 0 ? formatCurrency(rem) : "Settled"}
+                                  </strong>
+                                </p>
+                              </div>
+                              <span className="text-sm font-bold">{formatCurrency(a.amount)}</span>
+                            </div>
+                            {a.remarks && (
+                              <p className="mt-1 text-muted-foreground">{a.remarks}</p>
+                            )}
+                            {canManage && (
+                              <div className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-border/60 pt-2">
+                                {rem > 0 && emp && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px]"
+                                    onClick={() => {
+                                      setSettleTarget({ employee: emp, openAdvance: rem });
+                                      setSettleAmount(String(rem));
+                                    }}
+                                  >
+                                    <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                                    Settle
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 text-[11px]"
+                                  onClick={() => {
+                                    setEditAdvTarget(a);
+                                    setEditAdvAmount(String(a.amount));
+                                    setEditAdvRemaining(String(a.remaining_amount));
+                                    setEditAdvDate(a.advance_date);
+                                    setEditAdvMethod(a.payment_method);
+                                    setEditAdvRef(a.reference_number || "");
+                                    setEditAdvRemarks(a.remarks || "");
+                                  }}
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 text-[11px] text-destructive hover:text-destructive"
+                                  onClick={() =>
+                                    setDeleteAdvTarget({
+                                      kind: "advance",
+                                      id: a.id,
+                                      label: `${emp?.full_name || "Labour"} (${formatDate(a.advance_date)})`,
+                                      amount: Number(a.amount),
+                                    })
+                                  }
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  Delete
+                                </Button>
+                              </div>
+                            )}
                           </div>
-                          <p className="mt-0.5 text-muted-foreground">
-                            {formatDate(a.advance_date)} • Remaining:{" "}
-                            <strong className="text-amber-600 dark:text-amber-400">
-                              {formatCurrency(a.remaining_amount)}
-                            </strong>
-                          </p>
-                          {a.remarks && <p className="mt-0.5 text-muted-foreground">{a.remarks}</p>}
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
                   </div>
                 </div>
 
@@ -849,27 +1053,56 @@ export function SalariesPage() {
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Direct Advance Settlements ({repayments.length})
                   </h4>
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                  <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
                     {repayments.length === 0 ? (
                       <p className="text-xs text-muted-foreground">No direct settlements recorded yet.</p>
                     ) : (
-                      repayments.map((r) => {
-                        const emp = employees.find((e) => e.id === r.employee_id);
-                        return (
-                          <div key={r.id} className="rounded-xl border border-border p-3 text-xs">
-                            <div className="flex justify-between font-semibold">
-                              <span>{emp?.full_name || r.employee_id}</span>
-                              <span className="text-emerald-600 dark:text-emerald-400">
-                                -{formatCurrency(r.amount)}
-                              </span>
+                      repayments
+                        .filter((r) => {
+                          const q = advSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          const emp = employees.find((e) => e.id === r.employee_id);
+                          return (
+                            (emp?.full_name || "").toLowerCase().includes(q) ||
+                            (r.remarks || "").toLowerCase().includes(q)
+                          );
+                        })
+                        .map((r) => {
+                          const emp = employees.find((e) => e.id === r.employee_id);
+                          return (
+                            <div key={r.id} className="rounded-xl border border-border p-3 text-xs">
+                              <div className="flex justify-between font-semibold">
+                                <span>{emp?.full_name || r.employee_id}</span>
+                                <span className="text-emerald-600 dark:text-emerald-400">
+                                  -{formatCurrency(r.amount)}
+                                </span>
+                              </div>
+                              <div className="mt-1 flex items-center justify-between gap-2 text-muted-foreground">
+                                <span>
+                                  {formatDate(r.repayment_date)} • {r.payment_method.toUpperCase()}
+                                  {r.remarks ? ` • ${r.remarks}` : ""}
+                                </span>
+                                {canManage && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 px-2 text-[11px] text-destructive hover:text-destructive"
+                                    onClick={() =>
+                                      setDeleteAdvTarget({
+                                        kind: "repayment",
+                                        id: r.id,
+                                        label: `${emp?.full_name || "Labour"} settlement (${formatDate(r.repayment_date)})`,
+                                        amount: Number(r.amount),
+                                      })
+                                    }
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </Button>
+                                )}
+                              </div>
                             </div>
-                            <p className="mt-0.5 text-muted-foreground">
-                              {formatDate(r.repayment_date)} • {r.payment_method}
-                              {r.remarks ? ` • ${r.remarks}` : ""}
-                            </p>
-                          </div>
-                        );
-                      })
+                          );
+                        })
                     )}
                   </div>
                 </div>
@@ -1270,6 +1503,131 @@ export function SalariesPage() {
               <Button type="submit">Update Rate</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Manage / Edit Advance Paid to Labour */}
+      <Dialog open={Boolean(editAdvTarget)} onOpenChange={(o) => !o && setEditAdvTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Manage Labour Advance Payment</DialogTitle>
+            <DialogDescription>
+              Edit advance amount paid, open remaining balance, date, method, or remarks.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Total Advance Paid (₹)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={editAdvAmount}
+                  onChange={(e) => {
+                    const nextAmt = Number(e.target.value) || 0;
+                    setEditAdvAmount(e.target.value);
+                    if (editAdvTarget) {
+                      const settled = Math.max(
+                        0,
+                        Number(editAdvTarget.amount) - Number(editAdvTarget.remaining_amount)
+                      );
+                      setEditAdvRemaining(String(Math.max(0, nextAmt - settled)));
+                    }
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Open Remaining Balance (₹)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={editAdvRemaining}
+                  onChange={(e) => setEditAdvRemaining(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Advance Date</Label>
+                <Input
+                  type="date"
+                  value={editAdvDate}
+                  onChange={(e) => setEditAdvDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Payment Method</Label>
+                <Select
+                  value={editAdvMethod}
+                  onValueChange={(v) => setEditAdvMethod(v as PaymentMethod)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="upi">UPI</SelectItem>
+                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                    <SelectItem value="cheque">Cheque</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Reference Number</Label>
+              <Input value={editAdvRef} onChange={(e) => setEditAdvRef(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Remarks</Label>
+              <Textarea
+                rows={2}
+                value={editAdvRemarks}
+                onChange={(e) => setEditAdvRemarks(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditAdvTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => updateAdvMutation.mutate()}
+              disabled={updateAdvMutation.isPending}
+            >
+              {updateAdvMutation.isPending ? "Saving..." : "Save Advance Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Delete Advance / Settlement */}
+      <Dialog
+        open={Boolean(deleteAdvTarget)}
+        onOpenChange={(o) => !o && setDeleteAdvTarget(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Delete {deleteAdvTarget?.kind === "advance" ? "Labour Advance" : "Settlement"}
+            </DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete {deleteAdvTarget?.label} (
+              {formatCurrency(deleteAdvTarget?.amount || 0)})? Balances will be restored automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteAdvTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteAdvOrRepaymentMutation.isPending}
+              onClick={() => deleteAdvOrRepaymentMutation.mutate()}
+            >
+              {deleteAdvOrRepaymentMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
