@@ -236,7 +236,7 @@ export function CompanyAccountsPage() {
       if (tab === "income" && !isIncomeTx(t)) return false;
       if (tab === "operating_expense" && (isIncomeTx(t) || t.direction !== "outflow")) return false;
       if (modeFilter === "cash" && t.payment_method !== "cash") return false;
-      if (modeFilter === "upi" && t.payment_method !== "upi") return false;
+      if (modeFilter === "upi" && t.payment_method === "cash") return false;
       if (!q) return true;
       return (
         t.description.toLowerCase().includes(q) ||

@@ -211,7 +211,7 @@ export function SalariesPage() {
       advance_deducted: 0,
       additional_deductions: 0,
       payment_date: todayStr,
-      payment_method: "bank_transfer",
+      payment_method: "cash",
       reference_number: "",
       remarks: "",
     },
@@ -265,10 +265,13 @@ export function SalariesPage() {
       const extra = Number(saved.overpaid_to_advance || 0);
       toast.success(
         extra > 0
-          ? `Salary paid! Extra ${formatCurrency(extra)} automatically added to employee's Advance.`
-          : "Salary payment recorded and advance ledger updated."
+          ? `Salary paid & added to Accounts Expenses! Extra ${formatCurrency(extra)} converted to Advance.`
+          : "Salary payment recorded & automatically updated in Accounts → Expenses."
       );
       queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["account-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["financial-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["owner-dashboard"] });
       payForm.reset();
       setPayOpen(false);
     },
@@ -486,7 +489,7 @@ export function SalariesPage() {
                     advance_deducted: 0,
                     additional_deductions: 0,
                     payment_date: todayStr,
-                    payment_method: "bank_transfer",
+                    payment_method: "cash",
                     reference_number: "",
                     remarks: "",
                   });
@@ -652,7 +655,7 @@ export function SalariesPage() {
                                       advance_deducted: 0,
                                       additional_deductions: periodDeductions,
                                       payment_date: todayStr,
-                                      payment_method: "bank_transfer",
+                                      payment_method: "cash",
                                       reference_number: "",
                                       remarks:
                                         cycleMode === "weekly"
@@ -996,9 +999,9 @@ export function SalariesPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                     <SelectItem value="cash">Cash</SelectItem>
                     <SelectItem value="upi">UPI</SelectItem>
+                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                     <SelectItem value="cheque">Cheque</SelectItem>
                     <SelectItem value="other">Other</SelectItem>
                   </SelectContent>
@@ -1024,6 +1027,9 @@ export function SalariesPage() {
             <div className="space-y-1.5">
               <Label>Remarks</Label>
               <Textarea {...payForm.register("remarks")} />
+            </div>
+            <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+              Recording this payout automatically updates <strong className="text-foreground">Company Accounts → Expenses</strong> with the employee name, paid amount, mode, and date.
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPayOpen(false)}>
