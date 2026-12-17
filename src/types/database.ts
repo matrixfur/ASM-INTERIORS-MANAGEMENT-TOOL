@@ -365,6 +365,10 @@ export interface Loan {
   disbursement_date: string;
   due_date: string | null;
   linked_transaction_id: string | null;
+  product_name?: string | null;
+  quantity?: number | null;
+  unit?: string | null;
+  rate_per_unit?: number | null;
   notes: string | null;
   created_by: string | null;
   created_at: string;

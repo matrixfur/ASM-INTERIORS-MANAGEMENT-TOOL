@@ -129,6 +129,10 @@ export async function recordBusinessPurchase(payload: {
   business_id: string;
   purchase_date: string;
   amount: number;
+  product_name?: string;
+  quantity?: number;
+  unit?: string;
+  rate_per_unit?: number;
   notes?: string;
 }): Promise<Loan> {
   const { data, error } = await supabase.rpc("record_business_purchase", {
@@ -136,6 +140,10 @@ export async function recordBusinessPurchase(payload: {
     p_purchase_date: payload.purchase_date,
     p_amount: payload.amount,
     p_notes: payload.notes?.trim() || null,
+    p_product_name: payload.product_name?.trim() || null,
+    p_quantity: payload.quantity ?? null,
+    p_unit: payload.unit?.trim() || null,
+    p_rate_per_unit: payload.rate_per_unit ?? null,
   });
 
   if (error) throw error;
@@ -146,6 +154,10 @@ export async function updateBusinessPurchase(payload: {
   loan_id: string;
   purchase_date: string;
   amount: number;
+  product_name?: string;
+  quantity?: number;
+  unit?: string;
+  rate_per_unit?: number;
   notes?: string;
 }): Promise<Loan> {
   const { data, error } = await supabase.rpc("update_business_purchase", {
@@ -153,6 +165,10 @@ export async function updateBusinessPurchase(payload: {
     p_purchase_date: payload.purchase_date,
     p_amount: payload.amount,
     p_notes: payload.notes?.trim() || null,
+    p_product_name: payload.product_name?.trim() || null,
+    p_quantity: payload.quantity ?? null,
+    p_unit: payload.unit?.trim() || null,
+    p_rate_per_unit: payload.rate_per_unit ?? null,
   });
 
   if (error) throw error;

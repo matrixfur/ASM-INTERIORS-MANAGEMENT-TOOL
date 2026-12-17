@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Building2,
+  Calculator,
   CheckCircle2,
   Download,
   FileSpreadsheet,
@@ -70,10 +71,27 @@ const businessSchema = z.object({
   notes: z.string().optional(),
 });
 
+const UNIT_OPTIONS = [
+  "Nos",
+  "Pcs",
+  "Sq.Ft",
+  "Sheets",
+  "Meters",
+  "Feet",
+  "Boxes",
+  "Kg",
+  "Liters",
+  "Sets",
+];
+
 const purchaseSchema = z.object({
+  product_name: z.string().min(2, "Product name is required"),
+  quantity: z.coerce.number().positive("Quantity must be greater than 0"),
+  unit: z.string().min(1, "Unit is required"),
+  rate_per_unit: z.coerce.number().min(0, "Rate must be 0 or greater"),
   purchase_date: z.string().min(1, "Purchase date is required"),
-  amount: z.coerce.number().positive("Purchase amount must be greater than 0"),
-  notes: z.string().min(2, "Enter purchase details (e.g. Mirror Glass / Plywood)"),
+  amount: z.coerce.number().positive("Total amount must be greater than 0"),
+  notes: z.string().optional(),
 });
 
 const paymentSchema = z.object({
@@ -95,6 +113,7 @@ type LedgerEntry =
       amount: number;
       mode: string;
       details: string;
+      subDetails?: string;
       created_at: string;
       raw: Loan;
     }
@@ -120,6 +139,7 @@ export function BusinessDetailPage() {
   const [editBusinessOpen, setEditBusinessOpen] = useState(false);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [editingPurchase, setEditingPurchase] = useState<Loan | null>(null);
+  const [gstRate, setGstRate] = useState<number>(0);
 
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState<LoanPayment | null>(null);
@@ -153,11 +173,22 @@ export function BusinessDetailPage() {
   const purchaseForm = useForm<PurchaseForm>({
     resolver: zodResolver(purchaseSchema),
     defaultValues: {
+      product_name: "",
+      quantity: 1,
+      unit: "Nos",
+      rate_per_unit: 0,
       purchase_date: format(new Date(), "yyyy-MM-dd"),
       amount: 0,
       notes: "",
     },
   });
+
+  const watchedQty = Number(purchaseForm.watch("quantity") || 0);
+  const watchedRate = Number(purchaseForm.watch("rate_per_unit") || 0);
+  const watchedPurchaseAmount = Number(purchaseForm.watch("amount") || 0);
+  const itemSubtotal = Math.round(watchedQty * watchedRate * 100) / 100;
+  const itemGstAmount = Math.round(itemSubtotal * (gstRate / 100) * 100) / 100;
+  const calculatedTotalWithGst = Math.round((itemSubtotal + itemGstAmount) * 100) / 100;
 
   const paymentForm = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
@@ -204,6 +235,10 @@ export function BusinessDetailPage() {
           loan_id: editingPurchase.id,
           purchase_date: vals.purchase_date,
           amount: vals.amount,
+          product_name: vals.product_name,
+          quantity: vals.quantity,
+          unit: vals.unit,
+          rate_per_unit: vals.rate_per_unit,
           notes: vals.notes,
         });
       }
@@ -211,6 +246,10 @@ export function BusinessDetailPage() {
         business_id: business!.id,
         purchase_date: vals.purchase_date,
         amount: vals.amount,
+        product_name: vals.product_name,
+        quantity: vals.quantity,
+        unit: vals.unit,
+        rate_per_unit: vals.rate_per_unit,
         notes: vals.notes,
       });
     },
@@ -291,16 +330,28 @@ export function BusinessDetailPage() {
 
   const ledgerEntries: LedgerEntry[] = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const pRows: LedgerEntry[] = purchases.map((loan) => ({
-      kind: "purchase",
-      id: loan.id,
-      date: loan.disbursement_date,
-      amount: Number(loan.principal_amount),
-      mode: "Credit Bill",
-      details: loan.notes || "Purchase",
-      created_at: loan.created_at,
-      raw: loan,
-    }));
+    const pRows: LedgerEntry[] = purchases.map((loan) => {
+      const qtyLine =
+        loan.quantity && loan.unit
+          ? `${Number(loan.quantity)} ${loan.unit}${
+              loan.rate_per_unit ? ` × ${formatCurrency(Number(loan.rate_per_unit))}/${loan.unit}` : ""
+            }`
+          : "";
+      const noteLine = loan.product_name && loan.notes ? loan.notes : "";
+      const subDetails = [qtyLine, noteLine].filter(Boolean).join(" • ");
+
+      return {
+        kind: "purchase",
+        id: loan.id,
+        date: loan.disbursement_date,
+        amount: Number(loan.principal_amount),
+        mode: "Credit Bill",
+        details: loan.product_name || loan.notes || "Purchase",
+        subDetails: subDetails || undefined,
+        created_at: loan.created_at,
+        raw: loan,
+      };
+    });
 
     const payRows: LedgerEntry[] = payments.map((p) => ({
       kind: "payment",
@@ -343,7 +394,12 @@ export function BusinessDetailPage() {
 
   const openNewPurchase = () => {
     setEditingPurchase(null);
+    setGstRate(0);
     purchaseForm.reset({
+      product_name: "",
+      quantity: 1,
+      unit: "Nos",
+      rate_per_unit: 0,
       purchase_date: format(new Date(), "yyyy-MM-dd"),
       amount: 0,
       notes: "",
@@ -353,10 +409,15 @@ export function BusinessDetailPage() {
 
   const openEditPurchase = (loan: Loan) => {
     setEditingPurchase(loan);
+    setGstRate(0);
     purchaseForm.reset({
+      product_name: loan.product_name || loan.notes || "",
+      quantity: Number(loan.quantity || 1),
+      unit: loan.unit || "Nos",
+      rate_per_unit: Number(loan.rate_per_unit ?? loan.principal_amount ?? 0),
       purchase_date: loan.disbursement_date,
       amount: Number(loan.principal_amount),
-      notes: loan.notes || "",
+      notes: loan.product_name ? loan.notes || "" : "",
     });
     setPurchaseOpen(true);
   };
@@ -679,8 +740,13 @@ export function BusinessDetailPage() {
                         </Badge>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-[320px] text-xs font-medium">
-                      {item.details}
+                    <TableCell className="max-w-[320px] text-xs">
+                      <p className="font-medium">{item.details}</p>
+                      {item.kind === "purchase" && item.subDetails && (
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {item.subDetails}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -780,7 +846,7 @@ export function BusinessDetailPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Add / Edit Purchase Dialog */}
+      {/* Add / Edit Purchase Dialog with Credit Calculator */}
       <Dialog
         open={purchaseOpen}
         onOpenChange={(open) => {
@@ -788,13 +854,13 @@ export function BusinessDetailPage() {
           if (!open) setEditingPurchase(null);
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {editingPurchase ? "Edit Purchase" : `Add Purchase • ${business.company_name}`}
             </DialogTitle>
             <DialogDescription>
-              Adds to the balance payable to {business.company_name}.
+              Enter product, quantity, unit, rate, and date. Amount and business credit balance calculate live.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -802,18 +868,204 @@ export function BusinessDetailPage() {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <Label>Purchase Date</Label>
-              <Input type="date" {...purchaseForm.register("purchase_date")} />
+              <Label>1. Product Name *</Label>
+              <Input
+                placeholder="e.g. 8mm Toughened Mirror Sheet"
+                {...purchaseForm.register("product_name")}
+              />
+              {purchaseForm.formState.errors.product_name && (
+                <p className="text-xs text-destructive">
+                  {purchaseForm.formState.errors.product_name.message}
+                </p>
+              )}
             </div>
-            <div className="space-y-1.5">
-              <Label>Purchase Amount (₹)</Label>
-              <Input type="number" step="0.01" {...purchaseForm.register("amount")} />
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>2. Quantity *</Label>
+                <Input
+                  type="number"
+                  step="0.001"
+                  value={purchaseForm.watch("quantity")}
+                  onChange={(e) => {
+                    const q = Number(e.target.value) || 0;
+                    purchaseForm.setValue("quantity", q);
+                    const base = q * Number(purchaseForm.getValues("rate_per_unit") || 0);
+                    purchaseForm.setValue(
+                      "amount",
+                      Math.round(base * (1 + gstRate / 100) * 100) / 100
+                    );
+                  }}
+                />
+                {purchaseForm.formState.errors.quantity && (
+                  <p className="text-xs text-destructive">
+                    {purchaseForm.formState.errors.quantity.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>3. Unit *</Label>
+                <select
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  {...purchaseForm.register("unit")}
+                >
+                  {UNIT_OPTIONS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                {purchaseForm.formState.errors.unit && (
+                  <p className="text-xs text-destructive">
+                    {purchaseForm.formState.errors.unit.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>4. Rate per Unit (₹) *</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={purchaseForm.watch("rate_per_unit")}
+                  onChange={(e) => {
+                    const rate = Number(e.target.value) || 0;
+                    purchaseForm.setValue("rate_per_unit", rate);
+                    const base = Number(purchaseForm.getValues("quantity") || 0) * rate;
+                    purchaseForm.setValue(
+                      "amount",
+                      Math.round(base * (1 + gstRate / 100) * 100) / 100
+                    );
+                  }}
+                />
+                {purchaseForm.formState.errors.rate_per_unit && (
+                  <p className="text-xs text-destructive">
+                    {purchaseForm.formState.errors.rate_per_unit.message}
+                  </p>
+                )}
+              </div>
             </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>5. Purchase Date *</Label>
+                <Input type="date" {...purchaseForm.register("purchase_date")} />
+                {purchaseForm.formState.errors.purchase_date && (
+                  <p className="text-xs text-destructive">
+                    {purchaseForm.formState.errors.purchase_date.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>6. Amount (₹) *</Label>
+                <Input type="number" step="0.01" {...purchaseForm.register("amount")} />
+                {purchaseForm.formState.errors.amount && (
+                  <p className="text-xs text-destructive">
+                    {purchaseForm.formState.errors.amount.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* 7. Credit Calculator Inside Form */}
+            <div className="space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
+                  <Calculator className="h-4 w-4" />
+                  Credit Calculator
+                </span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-muted-foreground">GST:</span>
+                  {[0, 5, 12, 18, 28].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        setGstRate(pct);
+                        const base =
+                          Number(purchaseForm.getValues("quantity") || 0) *
+                          Number(purchaseForm.getValues("rate_per_unit") || 0);
+                        purchaseForm.setValue(
+                          "amount",
+                          Math.round(base * (1 + pct / 100) * 100) / 100
+                        );
+                      }}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                        gstRate === pct
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-border bg-background text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid gap-1.5 border-t border-primary/15 pt-2">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>
+                    Item Total ({watchedQty} {purchaseForm.watch("unit")} ×{" "}
+                    {formatCurrency(watchedRate)})
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {formatCurrency(itemSubtotal)}
+                  </span>
+                </div>
+                {gstRate > 0 && (
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>GST ({gstRate}%)</span>
+                    <span className="font-medium text-foreground">
+                      + {formatCurrency(itemGstAmount)}
+                    </span>
+                  </div>
+                )}
+                {gstRate > 0 && (
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Calculated Bill Total</span>
+                    <span className="font-semibold text-foreground">
+                      {formatCurrency(calculatedTotalWithGst)}
+                    </span>
+                  </div>
+                )}
+                <div className="mt-1 flex justify-between border-t border-dashed border-primary/20 pt-1.5 text-muted-foreground">
+                  <span>Current Credit Balance Due</span>
+                  <span>
+                    {formatCurrency(
+                      Math.max(
+                        0,
+                        remainingBalance -
+                          (editingPurchase ? Number(editingPurchase.principal_amount) : 0)
+                      )
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-500">
+                  <span>+ This Purchase Amount</span>
+                  <span className="font-semibold">+ {formatCurrency(watchedPurchaseAmount)}</span>
+                </div>
+                <div className="flex justify-between border-t border-primary/25 pt-1.5 text-sm font-bold text-foreground">
+                  <span>New Total Credit Balance</span>
+                  <span className="text-rose-500">
+                    {formatCurrency(
+                      Math.max(
+                        0,
+                        remainingBalance -
+                          (editingPurchase ? Number(editingPurchase.principal_amount) : 0)
+                      ) + watchedPurchaseAmount
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <Label>Items / Bill Details</Label>
+              <Label>Bill No. / Notes (Optional)</Label>
               <Textarea
                 rows={2}
-                placeholder="e.g. Toughened mirror panels & brackets (Bill #218)"
+                placeholder="Bill reference or site name..."
                 {...purchaseForm.register("notes")}
               />
             </div>
@@ -829,7 +1081,11 @@ export function BusinessDetailPage() {
                 Cancel
               </Button>
               <Button type="submit" disabled={savePurchaseMutation.isPending}>
-                {editingPurchase ? "Update Purchase" : "Save Purchase"}
+                {savePurchaseMutation.isPending
+                  ? "Saving..."
+                  : editingPurchase
+                  ? "Update Purchase"
+                  : "Save Purchase"}
               </Button>
             </DialogFooter>
           </form>
