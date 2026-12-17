@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Search,
   Smartphone,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -51,6 +52,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
 import {
+  deleteAccountEntry,
   listAccountTransactions,
   listFinancialAccounts,
   recordSimpleAccountEntry,
@@ -92,6 +94,7 @@ export function CompanyAccountsPage() {
 
   const [reverseTx, setReverseTx] = useState<AccountTransaction | null>(null);
   const [reverseReason, setReverseReason] = useState("");
+  const [deleteTx, setDeleteTx] = useState<AccountTransaction | null>(null);
 
   const { data: accounts = [] } = useQuery({
     queryKey: ["financial-accounts"],
@@ -158,6 +161,18 @@ export function CompanyAccountsPage() {
       setReverseReason("");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to reverse entry"),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteAccountEntry(deleteTx!.id),
+    onSuccess: () => {
+      toast.success("Account entry deleted and balances updated.");
+      invalidateFinance();
+      queryClient.invalidateQueries({ queryKey: ["lenders"] });
+      queryClient.invalidateQueries({ queryKey: ["lender-ledger"] });
+      setDeleteTx(null);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to delete entry"),
   });
 
   const openNewDialog = (type: "income" | "operating_expense") => {
@@ -479,34 +494,45 @@ export function CompanyAccountsPage() {
                         {formatCurrency(Number(tx.amount))}
                       </TableCell>
                       <TableCell className="text-right">
-                        {tx.is_reversed ? (
-                          <span className="text-[11px] text-muted-foreground">Reversed</span>
-                        ) : isLenderSynced ? (
-                          <Button asChild size="sm" variant="ghost" className="text-xs text-primary">
-                            <Link to="/owner/lenders">Edit in Lenders</Link>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {tx.is_reversed ? (
+                            <span className="mr-1 text-[11px] text-muted-foreground">Reversed</span>
+                          ) : isLenderSynced ? (
+                            <Button asChild size="sm" variant="ghost" className="text-xs text-primary">
+                              <Link to="/owner/lenders">Edit in Lenders</Link>
+                            </Button>
+                          ) : (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openEditDialog(tx)}
+                                title="Edit entry"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setReverseTx(tx)}
+                                title="Reverse entry"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive hover:text-destructive"
+                            onClick={() => setDeleteTx(tx)}
+                            title="Delete entry"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
                           </Button>
-                        ) : (
-                          <div className="inline-flex gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openEditDialog(tx)}
-                              title="Edit entry"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-destructive hover:text-destructive"
-                              onClick={() => setReverseTx(tx)}
-                              title="Reverse entry"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -696,6 +722,35 @@ export function CompanyAccountsPage() {
               onClick={() => reverseMutation.mutate()}
             >
               {reverseMutation.isPending ? "Reversing..." : "Confirm Reversal"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Entry Confirmation Dialog */}
+      <Dialog open={Boolean(deleteTx)} onOpenChange={(open) => !open && setDeleteTx(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Account Entry</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to permanently delete &ldquo;{deleteTx?.description}&rdquo; (
+              {formatCurrency(Number(deleteTx?.amount || 0))})?
+              {" "}Your Cash / UPI balance will be restored automatically
+              {deleteTx?.lender_id
+                ? ", and the matching payment in Lenders will also be removed with its remaining balance restored."
+                : "."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTx(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+            >
+              {deleteMutation.isPending ? "Deleting..." : "Delete Entry"}
             </Button>
           </DialogFooter>
         </DialogContent>

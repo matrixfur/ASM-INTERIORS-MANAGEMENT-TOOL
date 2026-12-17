@@ -191,3 +191,11 @@ export async function updateSimpleAccountEntry(payload: {
   if (error) throw error;
   return data as AccountTransaction;
 }
+
+export async function deleteAccountEntry(transactionId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_account_entry", {
+    p_transaction_id: transactionId,
+  });
+
+  if (error) throw error;
+}
