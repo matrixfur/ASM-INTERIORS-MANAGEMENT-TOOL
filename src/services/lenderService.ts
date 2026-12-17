@@ -124,3 +124,53 @@ export async function updateLenderCompany(payload: {
   if (error) throw error;
   return data as Lender;
 }
+
+export async function recordBusinessPurchase(payload: {
+  business_id: string;
+  purchase_date: string;
+  amount: number;
+  notes?: string;
+}): Promise<Loan> {
+  const { data, error } = await supabase.rpc("record_business_purchase", {
+    p_business_id: payload.business_id,
+    p_purchase_date: payload.purchase_date,
+    p_amount: payload.amount,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as Loan;
+}
+
+export async function updateBusinessPurchase(payload: {
+  loan_id: string;
+  purchase_date: string;
+  amount: number;
+  notes?: string;
+}): Promise<Loan> {
+  const { data, error } = await supabase.rpc("update_business_purchase", {
+    p_loan_id: payload.loan_id,
+    p_purchase_date: payload.purchase_date,
+    p_amount: payload.amount,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as Loan;
+}
+
+export async function deleteBusinessPurchase(loanId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_business_purchase", {
+    p_loan_id: loanId,
+  });
+
+  if (error) throw error;
+}
+
+export async function deleteBusinessPayment(loanPaymentId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_business_payment", {
+    p_loan_payment_id: loanPaymentId,
+  });
+
+  if (error) throw error;
+}

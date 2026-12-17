@@ -50,6 +50,7 @@ export interface ManagerPermissions {
 }
 
 export type ShiftMultiplier = number;
+export type AttendanceBranch = "main" | "pollachi";
 
 export interface EmployeeAttendance {
   id: string;
@@ -59,6 +60,7 @@ export interface EmployeeAttendance {
   shift_multiplier: ShiftMultiplier;
   daily_rate_snapshot: number;
   earned_amount: number;
+  branch?: AttendanceBranch;
   project_id: string | null;
   notes: string | null;
   marked_by: string;
@@ -255,6 +257,7 @@ export interface Project {
   budget: number;
   assigned_manager_id: string | null;
   current_status: string;
+  progress_percent?: number;
   remarks: string | null;
   created_by: string;
   created_at: string;
@@ -276,6 +279,8 @@ export interface ProjectUpdate {
   updated_by: string;
   remarks: string | null;
   attachment_urls: string[];
+  progress_date?: string;
+  progress_percent?: number | null;
   created_at: string;
   updater?: Pick<Profile, "id" | "full_name" | "role"> | null;
   project?: Pick<Project, "id" | "order_code" | "project_name"> | null;

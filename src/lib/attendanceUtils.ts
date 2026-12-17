@@ -1,5 +1,10 @@
 import { addDays, endOfWeek, format, parseISO, startOfWeek } from "date-fns";
-import type { EmployeeAttendance, SalaryType, ShiftMultiplier } from "@/types/database";
+import type {
+  AttendanceBranch,
+  EmployeeAttendance,
+  SalaryType,
+  ShiftMultiplier,
+} from "@/types/database";
 
 export const SHIFT_OPTIONS: Array<{ value: ShiftMultiplier; label: string; shortLabel: string }> = [
   { value: 0, label: "Absent (0)", shortLabel: "Absent" },
@@ -122,5 +127,42 @@ export function calculatePaymentAndOverpayment(
     netPayable,
     salarySettled: Math.round((paid + advDed + addDed) * 100) / 100,
     overpaidToAdvance: 0,
+  };
+}
+
+export function filterAttendanceByBranch(
+  records: EmployeeAttendance[],
+  branch: AttendanceBranch | "all"
+): EmployeeAttendance[] {
+  if (branch === "all") return records;
+  return records.filter((r) => (r.branch || "main") === branch);
+}
+
+export function summarizeBranchPeriodAttendance(
+  records: EmployeeAttendance[],
+  periodStart: string,
+  periodEnd: string,
+  branch: AttendanceBranch
+) {
+  const matching = records.filter(
+    (r) =>
+      r.attendance_date >= periodStart &&
+      r.attendance_date <= periodEnd &&
+      (r.branch || "main") === branch
+  );
+  const employeeIds = new Set(
+    matching.filter((r) => Number(r.shift_multiplier) > 0).map((r) => r.employee_id)
+  );
+  const presentDays = matching.filter((r) => Number(r.shift_multiplier) > 0).length;
+  const totalShifts =
+    Math.round(matching.reduce((sum, r) => sum + Number(r.shift_multiplier || 0), 0) * 100) / 100;
+  const totalEarned =
+    Math.round(matching.reduce((sum, r) => sum + Number(r.earned_amount || 0), 0) * 100) / 100;
+
+  return {
+    staffCount: employeeIds.size,
+    presentDays,
+    totalShifts,
+    totalEarned,
   };
 }

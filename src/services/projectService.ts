@@ -177,13 +177,21 @@ export async function updateProjectStatus(
   projectId: string,
   newStatus: string,
   remarks?: string,
-  attachmentUrls: string[] = []
+  attachmentUrls: string[] = [],
+  options?: {
+    progress_date?: string;
+    progress_percent?: number;
+    expected_completion_date?: string | null;
+  }
 ): Promise<ProjectUpdate> {
   const { data, error } = await supabase.rpc("update_project_status_with_log", {
     p_project_id: projectId,
     p_new_status: newStatus,
     p_remarks: remarks || null,
     p_attachment_urls: attachmentUrls,
+    p_progress_date: options?.progress_date || new Date().toISOString().slice(0, 10),
+    p_progress_percent: options?.progress_percent ?? null,
+    p_expected_completion_date: options?.expected_completion_date || null,
   });
 
   if (error) throw error;

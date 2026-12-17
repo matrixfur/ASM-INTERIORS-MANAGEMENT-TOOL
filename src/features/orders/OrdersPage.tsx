@@ -380,8 +380,13 @@ export function OrdersPage() {
                 <Input type="date" {...form.register("start_date")} />
               </div>
               <div className="space-y-1.5">
-                <Label>Expected Completion Date</Label>
+                <Label>Project Deadline (Expected Completion) *</Label>
                 <Input type="date" {...form.register("expected_completion_date")} />
+                {form.formState.errors.expected_completion_date && (
+                  <p className="text-xs text-destructive">
+                    {form.formState.errors.expected_completion_date.message}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label>Project Duration (Days)</Label>

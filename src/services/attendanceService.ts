@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import type { EmployeeAttendance, ShiftMultiplier } from "@/types/database";
+import type { AttendanceBranch, EmployeeAttendance, ShiftMultiplier } from "@/types/database";
 
 export async function listAttendanceByDate(attendanceDate: string): Promise<EmployeeAttendance[]> {
   const { data, error } = await supabase
@@ -48,6 +48,7 @@ export async function upsertEmployeeAttendance(payload: {
   employee_id: string;
   attendance_date: string;
   shift_multiplier: ShiftMultiplier;
+  branch?: AttendanceBranch;
   project_id?: string | null;
   notes?: string | null;
 }): Promise<EmployeeAttendance> {
@@ -57,6 +58,7 @@ export async function upsertEmployeeAttendance(payload: {
     p_shift_multiplier: payload.shift_multiplier,
     p_project_id: payload.project_id || null,
     p_notes: payload.notes || null,
+    p_branch: payload.branch || "main",
   });
 
   if (error) throw error;

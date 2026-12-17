@@ -5,6 +5,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { format } from "date-fns";
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   Building2,
   CheckCircle2,
   History,
@@ -12,7 +14,9 @@ import {
   Pencil,
   Plus,
   Search,
+  ShoppingBag,
   Smartphone,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -42,21 +46,31 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   createLender,
+  deleteBusinessPayment,
+  deleteBusinessPurchase,
   listLenderLedger,
   listLenders,
+  recordBusinessPurchase,
   recordLenderPayment,
+  updateBusinessPurchase,
   updateLenderCompany,
   updateLenderPayment,
 } from "@/services/lenderService";
 import { useAuthStore } from "@/stores/authStore";
-import type { Lender, LoanPayment } from "@/types/database";
+import type { Lender, Loan, LoanPayment } from "@/types/database";
 
-const companySchema = z.object({
-  company_name: z.string().min(2, "Company name is required"),
+const businessSchema = z.object({
+  company_name: z.string().min(2, "Business / company name is required"),
   owner_name: z.string().min(2, "Owner name is required"),
-  total_to_pay: z.coerce.number().min(0, "Amount must be 0 or greater"),
+  total_to_pay: z.coerce.number().min(0, "Opening balance must be 0 or greater"),
   phone: z.string().optional(),
   notes: z.string().optional(),
+});
+
+const purchaseSchema = z.object({
+  purchase_date: z.string().min(1, "Purchase date is required"),
+  amount: z.coerce.number().positive("Purchase amount must be greater than 0"),
+  notes: z.string().min(2, "Enter purchase details (e.g. Plywood / Hardware)"),
 });
 
 const paymentSchema = z.object({
@@ -66,22 +80,51 @@ const paymentSchema = z.object({
   notes: z.string().optional(),
 });
 
-type CompanyForm = z.infer<typeof companySchema>;
+type BusinessForm = z.infer<typeof businessSchema>;
+type PurchaseForm = z.infer<typeof purchaseSchema>;
 type PaymentForm = z.infer<typeof paymentSchema>;
+
+type HistoryItem =
+  | {
+      kind: "purchase";
+      id: string;
+      date: string;
+      amount: number;
+      mode: string;
+      details: string;
+      created_at: string;
+      raw: Loan;
+    }
+  | {
+      kind: "payment";
+      id: string;
+      date: string;
+      amount: number;
+      mode: "cash" | "upi";
+      details: string;
+      created_at: string;
+      raw: LoanPayment;
+    };
 
 export function LendersPage() {
   const queryClient = useQueryClient();
   const profile = useAuthStore((s) => s.profile);
 
   const [search, setSearch] = useState("");
-  const [companyDialogOpen, setCompanyDialogOpen] = useState(false);
-  const [editingCompany, setEditingCompany] = useState<Lender | null>(null);
+  const [businessDialogOpen, setBusinessDialogOpen] = useState(false);
+  const [editingBusiness, setEditingBusiness] = useState<Lender | null>(null);
 
-  const [payCompany, setPayCompany] = useState<Lender | null>(null);
-  const [historyCompanyId, setHistoryCompanyId] = useState<string | null>(null);
+  const [purchaseBusiness, setPurchaseBusiness] = useState<Lender | null>(null);
+  const [editingPurchase, setEditingPurchase] = useState<Loan | null>(null);
+
+  const [payBusiness, setPayBusiness] = useState<Lender | null>(null);
   const [editingPayment, setEditingPayment] = useState<LoanPayment | null>(null);
 
-  const { data: lenders = [], isLoading } = useQuery({
+  const [historyBusinessId, setHistoryBusinessId] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<"all" | "purchase" | "payment">("all");
+  const [deleteTarget, setDeleteTarget] = useState<HistoryItem | null>(null);
+
+  const { data: businesses = [], isLoading } = useQuery({
     queryKey: ["lenders"],
     queryFn: listLenders,
   });
@@ -91,13 +134,22 @@ export function LendersPage() {
     queryFn: () => listLenderLedger(),
   });
 
-  const companyForm = useForm<CompanyForm>({
-    resolver: zodResolver(companySchema),
+  const businessForm = useForm<BusinessForm>({
+    resolver: zodResolver(businessSchema),
     defaultValues: {
       company_name: "",
       owner_name: "",
       total_to_pay: 0,
       phone: "",
+      notes: "",
+    },
+  });
+
+  const purchaseForm = useForm<PurchaseForm>({
+    resolver: zodResolver(purchaseSchema),
+    defaultValues: {
+      purchase_date: format(new Date(), "yyyy-MM-dd"),
+      amount: 0,
       notes: "",
     },
   });
@@ -122,11 +174,11 @@ export function LendersPage() {
     queryClient.invalidateQueries({ queryKey: ["owner-dashboard"] });
   };
 
-  const saveCompanyMutation = useMutation({
-    mutationFn: async (vals: CompanyForm) => {
-      if (editingCompany) {
+  const saveBusinessMutation = useMutation({
+    mutationFn: async (vals: BusinessForm) => {
+      if (editingBusiness) {
         return updateLenderCompany({
-          lender_id: editingCompany.id,
+          lender_id: editingBusiness.id,
           company_name: vals.company_name,
           owner_name: vals.owner_name,
           total_to_pay: vals.total_to_pay,
@@ -148,16 +200,39 @@ export function LendersPage() {
       );
     },
     onSuccess: () => {
-      toast.success(
-        editingCompany
-          ? "Company details updated."
-          : "Lender company added successfully."
-      );
+      toast.success(editingBusiness ? "Business updated." : "Business added.");
       invalidateAll();
-      setCompanyDialogOpen(false);
-      setEditingCompany(null);
+      setBusinessDialogOpen(false);
+      setEditingBusiness(null);
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save company"),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save business"),
+  });
+
+  const savePurchaseMutation = useMutation({
+    mutationFn: async (vals: PurchaseForm) => {
+      if (editingPurchase) {
+        return updateBusinessPurchase({
+          loan_id: editingPurchase.id,
+          purchase_date: vals.purchase_date,
+          amount: vals.amount,
+          notes: vals.notes,
+        });
+      }
+      if (!purchaseBusiness) throw new Error("No business selected");
+      return recordBusinessPurchase({
+        business_id: purchaseBusiness.id,
+        purchase_date: vals.purchase_date,
+        amount: vals.amount,
+        notes: vals.notes,
+      });
+    },
+    onSuccess: () => {
+      toast.success(editingPurchase ? "Purchase updated." : "Purchase recorded under business.");
+      invalidateAll();
+      setPurchaseBusiness(null);
+      setEditingPurchase(null);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save purchase"),
   });
 
   const savePaymentMutation = useMutation({
@@ -171,9 +246,9 @@ export function LendersPage() {
           notes: vals.notes,
         });
       }
-      if (!payCompany) throw new Error("No company selected");
+      if (!payBusiness) throw new Error("No business selected");
       return recordLenderPayment({
-        lender_id: payCompany.id,
+        lender_id: payBusiness.id,
         payment_date: vals.payment_date,
         amount: vals.amount,
         payment_mode: vals.payment_mode,
@@ -187,15 +262,45 @@ export function LendersPage() {
           : "Payment recorded & automatically added to Accounts → Expenses."
       );
       invalidateAll();
-      setPayCompany(null);
+      setPayBusiness(null);
       setEditingPayment(null);
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Payment failed"),
   });
 
+  const deleteHistoryMutation = useMutation({
+    mutationFn: async () => {
+      if (!deleteTarget) return;
+      if (deleteTarget.kind === "purchase") {
+        await deleteBusinessPurchase(deleteTarget.id);
+      } else {
+        await deleteBusinessPayment(deleteTarget.id);
+      }
+    },
+    onSuccess: () => {
+      toast.success(
+        deleteTarget?.kind === "purchase"
+          ? "Purchase removed and balance updated."
+          : "Payment deleted and synced balances restored."
+      );
+      invalidateAll();
+      setDeleteTarget(null);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to delete entry"),
+  });
+
+  const purchases = ledger?.loans ?? [];
   const payments = ledger?.payments ?? [];
 
-  const paidByLender = useMemo(() => {
+  const purchasedByBiz = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const loan of purchases) {
+      map.set(loan.lender_id, (map.get(loan.lender_id) || 0) + Number(loan.principal_amount || 0));
+    }
+    return map;
+  }, [purchases]);
+
+  const paidByBiz = useMemo(() => {
     const map = new Map<string, number>();
     for (const p of payments) {
       if (p.payment_type === "principal") {
@@ -205,69 +310,122 @@ export function LendersPage() {
     return map;
   }, [payments]);
 
-  const totalToPay = lenders.reduce(
-    (sum, l) => sum + Number(l.opening_outstanding_balance || 0),
+  const totalPurchasesAndOpening = businesses.reduce(
+    (sum, b) => sum + Number(b.opening_outstanding_balance || 0) + (purchasedByBiz.get(b.id) || 0),
     0
   );
-  const totalPaid = Array.from(paidByLender.values()).reduce((sum, v) => sum + v, 0);
-  const totalRemaining = lenders.reduce(
-    (sum, l) => sum + Number(l.current_outstanding_balance || 0),
+  const totalPaid = Array.from(paidByBiz.values()).reduce((sum, v) => sum + v, 0);
+  const totalRemaining = businesses.reduce(
+    (sum, b) => sum + Number(b.current_outstanding_balance || 0),
     0
   );
 
-  const filteredLenders = useMemo(() => {
+  const filteredBusinesses = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return lenders;
-    return lenders.filter(
-      (l) =>
-        l.company_name.toLowerCase().includes(q) ||
-        (l.contact_person || "").toLowerCase().includes(q) ||
-        (l.phone || "").toLowerCase().includes(q)
+    if (!q) return businesses;
+    return businesses.filter(
+      (b) =>
+        b.company_name.toLowerCase().includes(q) ||
+        (b.contact_person || "").toLowerCase().includes(q) ||
+        (b.phone || "").toLowerCase().includes(q)
     );
-  }, [lenders, search]);
+  }, [businesses, search]);
 
-  const historyCompany = lenders.find((l) => l.id === historyCompanyId) || null;
-  const historyPayments = historyCompany
-    ? payments.filter((p) => p.lender_id === historyCompany.id)
-    : [];
+  const historyBusiness = businesses.find((b) => b.id === historyBusinessId) || null;
 
-  const openAddCompany = () => {
-    setEditingCompany(null);
-    companyForm.reset({
+  const historyItems: HistoryItem[] = useMemo(() => {
+    if (!historyBusiness) return [];
+    const purchaseRows: HistoryItem[] = purchases
+      .filter((loan) => loan.lender_id === historyBusiness.id)
+      .map((loan) => ({
+        kind: "purchase",
+        id: loan.id,
+        date: loan.disbursement_date,
+        amount: Number(loan.principal_amount),
+        mode: "Credit Bill",
+        details: loan.notes || "Material / Credit Purchase",
+        created_at: loan.created_at,
+        raw: loan,
+      }));
+
+    const paymentRows: HistoryItem[] = payments
+      .filter((p) => p.lender_id === historyBusiness.id)
+      .map((p) => ({
+        kind: "payment",
+        id: p.id,
+        date: p.payment_date,
+        amount: Number(p.amount),
+        mode: p.payment_method === "cash" ? "cash" : "upi",
+        details: p.notes || "Payment paid",
+        created_at: p.created_at,
+        raw: p,
+      }));
+
+    return [...purchaseRows, ...paymentRows]
+      .filter((item) => historyFilter === "all" || item.kind === historyFilter)
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+        return a.created_at < b.created_at ? 1 : -1;
+      });
+  }, [historyBusiness, purchases, payments, historyFilter]);
+
+  const openAddBusiness = () => {
+    setEditingBusiness(null);
+    businessForm.reset({
       company_name: "",
       owner_name: "",
       total_to_pay: 0,
       phone: "",
       notes: "",
     });
-    setCompanyDialogOpen(true);
+    setBusinessDialogOpen(true);
   };
 
-  const openEditCompany = (lender: Lender) => {
-    setEditingCompany(lender);
-    companyForm.reset({
-      company_name: lender.company_name,
-      owner_name: lender.contact_person || "",
-      total_to_pay: Number(lender.opening_outstanding_balance || 0),
-      phone: lender.phone || "",
-      notes: lender.notes || "",
+  const openEditBusiness = (biz: Lender) => {
+    setEditingBusiness(biz);
+    businessForm.reset({
+      company_name: biz.company_name,
+      owner_name: biz.contact_person || "",
+      total_to_pay: Number(biz.opening_outstanding_balance || 0),
+      phone: biz.phone || "",
+      notes: biz.notes || "",
     });
-    setCompanyDialogOpen(true);
+    setBusinessDialogOpen(true);
   };
 
-  const openEnterPayment = (lender: Lender) => {
+  const openAddPurchase = (biz: Lender) => {
+    setEditingPurchase(null);
+    setPurchaseBusiness(biz);
+    purchaseForm.reset({
+      purchase_date: format(new Date(), "yyyy-MM-dd"),
+      amount: 0,
+      notes: "",
+    });
+  };
+
+  const openEditPurchase = (loan: Loan) => {
+    setPurchaseBusiness(null);
+    setEditingPurchase(loan);
+    purchaseForm.reset({
+      purchase_date: loan.disbursement_date,
+      amount: Number(loan.principal_amount),
+      notes: loan.notes || "",
+    });
+  };
+
+  const openEnterPayment = (biz: Lender) => {
     setEditingPayment(null);
-    setPayCompany(lender);
+    setPayBusiness(biz);
     paymentForm.reset({
       payment_date: format(new Date(), "yyyy-MM-dd"),
-      amount: Number(lender.current_outstanding_balance || 0),
+      amount: Number(biz.current_outstanding_balance || 0),
       payment_mode: "upi",
       notes: "",
     });
   };
 
   const openEditPayment = (payment: LoanPayment) => {
-    setPayCompany(null);
+    setPayBusiness(null);
     setEditingPayment(payment);
     paymentForm.reset({
       payment_date: payment.payment_date,
@@ -277,22 +435,26 @@ export function LendersPage() {
     });
   };
 
-  const paymentModalLender =
-    payCompany ||
-    (editingPayment ? lenders.find((l) => l.id === editingPayment.lender_id) || null : null);
+  const paymentModalBusiness =
+    payBusiness ||
+    (editingPayment ? businesses.find((b) => b.id === editingPayment.lender_id) || null : null);
+
+  const purchaseModalBusiness =
+    purchaseBusiness ||
+    (editingPurchase ? businesses.find((b) => b.id === editingPurchase.lender_id) || null : null);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold">Lenders & Credit Companies</h1>
+          <h1 className="font-display text-2xl font-bold">Businesses & Supplier Ledger</h1>
           <p className="text-xs text-muted-foreground">
-            Add companies you owe, enter or edit payments, and every payment automatically updates Accounts → Expenses.
+            Track vendor & partner businesses, purchases done, payments paid (auto-synced to Accounts → Expenses), and full history.
           </p>
         </div>
-        <Button onClick={openAddCompany}>
+        <Button onClick={openAddBusiness}>
           <Plus className="h-4 w-4" />
-          Add Company
+          Add Business
         </Button>
       </div>
 
@@ -300,8 +462,8 @@ export function LendersPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Total Payment I Need to Pay</CardDescription>
-            <CardTitle className="text-2xl">{formatCurrency(totalToPay)}</CardTitle>
+            <CardDescription>Total Purchases + Opening</CardDescription>
+            <CardTitle className="text-2xl">{formatCurrency(totalPurchasesAndOpening)}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -312,19 +474,19 @@ export function LendersPage() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Remaining Balance to Pay</CardDescription>
+            <CardDescription>Total Balance to Pay</CardDescription>
             <CardTitle className="text-2xl text-rose-500">{formatCurrency(totalRemaining)}</CardTitle>
           </CardHeader>
         </Card>
       </div>
 
-      {/* Companies Table */}
+      {/* Businesses Table */}
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="text-base">Companies Ledger</CardTitle>
+            <CardTitle className="text-base">Registered Businesses</CardTitle>
             <CardDescription>
-              {filteredLenders.length} compan{filteredLenders.length === 1 ? "y" : "ies"} registered
+              {filteredBusinesses.length} business{filteredBusinesses.length === 1 ? "" : "es"}
             </CardDescription>
           </div>
           <div className="relative w-full sm:w-64">
@@ -332,7 +494,7 @@ export function LendersPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search company or owner..."
+              placeholder="Search business or owner..."
               className="pl-9"
             />
           </div>
@@ -341,17 +503,17 @@ export function LendersPage() {
         <CardContent>
           {isLoading ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              Loading lender companies...
+              Loading businesses...
             </div>
-          ) : filteredLenders.length === 0 ? (
+          ) : filteredBusinesses.length === 0 ? (
             <EmptyState
               icon={Building2}
-              title="No lender companies yet"
-              description="Click Add Company to enter the company name, owner, and the payment amount you need to pay."
+              title="No businesses added yet"
+              description="Click Add Business to track purchases done, payments paid, and complete ledger history."
               action={
-                <Button onClick={openAddCompany}>
+                <Button onClick={openAddBusiness}>
                   <Plus className="h-4 w-4" />
-                  Add Company
+                  Add Business
                 </Button>
               }
             />
@@ -359,30 +521,37 @@ export function LendersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Company Name</TableHead>
+                  <TableHead>Business Name</TableHead>
                   <TableHead>Owner Name</TableHead>
-                  <TableHead className="text-right">Need To Pay</TableHead>
+                  <TableHead className="text-right">Opening + Purchases</TableHead>
                   <TableHead className="text-right">Paid</TableHead>
-                  <TableHead className="text-right">Remaining</TableHead>
+                  <TableHead className="text-right">Balance To Pay</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredLenders.map((lender) => {
-                  const paid = paidByLender.get(lender.id) || 0;
-                  const remaining = Number(lender.current_outstanding_balance || 0);
-                  const settled = remaining <= 0 && Number(lender.opening_outstanding_balance) > 0;
+                {filteredBusinesses.map((biz) => {
+                  const totalPurchases = purchasedByBiz.get(biz.id) || 0;
+                  const opening = Number(biz.opening_outstanding_balance || 0);
+                  const paid = paidByBiz.get(biz.id) || 0;
+                  const remaining = Number(biz.current_outstanding_balance || 0);
+                  const settled = remaining <= 0 && opening + totalPurchases > 0;
                   return (
-                    <TableRow key={lender.id}>
+                    <TableRow key={biz.id}>
                       <TableCell>
-                        <p className="font-semibold">{lender.company_name}</p>
-                        {lender.phone && (
-                          <p className="text-xs text-muted-foreground">{lender.phone}</p>
+                        <p className="font-semibold">{biz.company_name}</p>
+                        {biz.phone && (
+                          <p className="text-xs text-muted-foreground">{biz.phone}</p>
                         )}
                       </TableCell>
-                      <TableCell>{lender.contact_person || "—"}</TableCell>
-                      <TableCell className="text-right font-medium">
-                        {formatCurrency(Number(lender.opening_outstanding_balance || 0))}
+                      <TableCell>{biz.contact_person || "—"}</TableCell>
+                      <TableCell className="text-right">
+                        <p className="font-medium">{formatCurrency(opening + totalPurchases)}</p>
+                        {totalPurchases > 0 && (
+                          <p className="text-[11px] text-muted-foreground">
+                            Purchases: {formatCurrency(totalPurchases)}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="text-right font-medium text-emerald-500">
                         {formatCurrency(paid)}
@@ -403,16 +572,27 @@ export function LendersPage() {
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
                           <Button
                             size="sm"
+                            variant="outline"
+                            onClick={() => openAddPurchase(biz)}
+                          >
+                            <ShoppingBag className="h-3.5 w-3.5" />
+                            Purchase
+                          </Button>
+                          <Button
+                            size="sm"
                             disabled={remaining <= 0}
-                            onClick={() => openEnterPayment(lender)}
+                            onClick={() => openEnterPayment(biz)}
                           >
                             <IndianRupee className="h-3.5 w-3.5" />
-                            Enter Payment
+                            Pay
                           </Button>
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => setHistoryCompanyId(lender.id)}
+                            onClick={() => {
+                              setHistoryFilter("all");
+                              setHistoryBusinessId(biz.id);
+                            }}
                           >
                             <History className="h-3.5 w-3.5" />
                             History
@@ -420,10 +600,9 @@ export function LendersPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => openEditCompany(lender)}
+                            onClick={() => openEditBusiness(biz)}
                           >
                             <Pencil className="h-3.5 w-3.5" />
-                            Edit
                           </Button>
                         </div>
                       </TableCell>
@@ -436,69 +615,69 @@ export function LendersPage() {
         </CardContent>
       </Card>
 
-      {/* Add / Edit Company Dialog */}
+      {/* Add / Edit Business Dialog */}
       <Dialog
-        open={companyDialogOpen}
+        open={businessDialogOpen}
         onOpenChange={(open) => {
-          setCompanyDialogOpen(open);
-          if (!open) setEditingCompany(null);
+          setBusinessDialogOpen(open);
+          if (!open) setEditingBusiness(null);
         }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editingCompany ? "Edit Company" : "Add Lender Company"}</DialogTitle>
+            <DialogTitle>{editingBusiness ? "Edit Business" : "Add Business"}</DialogTitle>
             <DialogDescription>
-              Enter the Company Name, Owner Name, and Payment You Need to Pay.
+              Enter the Business Name, Owner Name, and Opening Balance (if any).
             </DialogDescription>
           </DialogHeader>
 
           <form
-            onSubmit={companyForm.handleSubmit((vals) => saveCompanyMutation.mutate(vals))}
+            onSubmit={businessForm.handleSubmit((vals) => saveBusinessMutation.mutate(vals))}
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <Label>Company Name</Label>
-              <Input placeholder="e.g. Sri Lakshmi Timbers" {...companyForm.register("company_name")} />
-              {companyForm.formState.errors.company_name && (
+              <Label>Business / Company Name</Label>
+              <Input placeholder="e.g. Sri Lakshmi Timbers" {...businessForm.register("company_name")} />
+              {businessForm.formState.errors.company_name && (
                 <p className="text-xs text-destructive">
-                  {companyForm.formState.errors.company_name.message}
+                  {businessForm.formState.errors.company_name.message}
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5">
               <Label>Owner Name</Label>
-              <Input placeholder="e.g. Rajesh Kumar" {...companyForm.register("owner_name")} />
-              {companyForm.formState.errors.owner_name && (
+              <Input placeholder="e.g. Rajesh Kumar" {...businessForm.register("owner_name")} />
+              {businessForm.formState.errors.owner_name && (
                 <p className="text-xs text-destructive">
-                  {companyForm.formState.errors.owner_name.message}
+                  {businessForm.formState.errors.owner_name.message}
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <Label>Payment I Need to Pay (₹)</Label>
+              <Label>Opening Balance / Payment Needed (₹)</Label>
               <Input
                 type="number"
                 step="0.01"
                 placeholder="0.00"
-                {...companyForm.register("total_to_pay")}
+                {...businessForm.register("total_to_pay")}
               />
-              {companyForm.formState.errors.total_to_pay && (
+              {businessForm.formState.errors.total_to_pay && (
                 <p className="text-xs text-destructive">
-                  {companyForm.formState.errors.total_to_pay.message}
+                  {businessForm.formState.errors.total_to_pay.message}
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5">
               <Label>Phone (Optional)</Label>
-              <Input placeholder="+91 98765 43210" {...companyForm.register("phone")} />
+              <Input placeholder="+91 98765 43210" {...businessForm.register("phone")} />
             </div>
 
             <div className="space-y-1.5">
               <Label>Notes (Optional)</Label>
-              <Textarea rows={2} placeholder="Any extra details..." {...companyForm.register("notes")} />
+              <Textarea rows={2} placeholder="Materials supplied or terms..." {...businessForm.register("notes")} />
             </div>
 
             <DialogFooter>
@@ -506,18 +685,99 @@ export function LendersPage() {
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setCompanyDialogOpen(false);
-                  setEditingCompany(null);
+                  setBusinessDialogOpen(false);
+                  setEditingBusiness(null);
                 }}
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={saveCompanyMutation.isPending}>
-                {saveCompanyMutation.isPending
+              <Button type="submit" disabled={saveBusinessMutation.isPending}>
+                {saveBusinessMutation.isPending
                   ? "Saving..."
-                  : editingCompany
+                  : editingBusiness
                   ? "Save Changes"
-                  : "Add Company"}
+                  : "Add Business"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add / Edit Purchase Dialog */}
+      <Dialog
+        open={Boolean(purchaseBusiness || editingPurchase)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPurchaseBusiness(null);
+            setEditingPurchase(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{editingPurchase ? "Edit Purchase" : "Record Purchase"}</DialogTitle>
+            <DialogDescription>
+              {purchaseModalBusiness
+                ? `${purchaseModalBusiness.company_name} • Adds to balance you need to pay.`
+                : null}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={purchaseForm.handleSubmit((vals) => savePurchaseMutation.mutate(vals))}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5">
+              <Label>Purchase Date</Label>
+              <Input type="date" {...purchaseForm.register("purchase_date")} />
+              {purchaseForm.formState.errors.purchase_date && (
+                <p className="text-xs text-destructive">
+                  {purchaseForm.formState.errors.purchase_date.message}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Purchase Amount (₹)</Label>
+              <Input type="number" step="0.01" placeholder="0.00" {...purchaseForm.register("amount")} />
+              {purchaseForm.formState.errors.amount && (
+                <p className="text-xs text-destructive">
+                  {purchaseForm.formState.errors.amount.message}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Items / Bill Details</Label>
+              <Textarea
+                rows={2}
+                placeholder="e.g. 20 sheets BWP Plywood & laminates (Bill #412)"
+                {...purchaseForm.register("notes")}
+              />
+              {purchaseForm.formState.errors.notes && (
+                <p className="text-xs text-destructive">
+                  {purchaseForm.formState.errors.notes.message}
+                </p>
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setPurchaseBusiness(null);
+                  setEditingPurchase(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savePurchaseMutation.isPending}>
+                {savePurchaseMutation.isPending
+                  ? "Saving..."
+                  : editingPurchase
+                  ? "Update Purchase"
+                  : "Save Purchase"}
               </Button>
             </DialogFooter>
           </form>
@@ -526,28 +786,26 @@ export function LendersPage() {
 
       {/* Enter / Edit Payment Dialog */}
       <Dialog
-        open={Boolean(payCompany || editingPayment)}
+        open={Boolean(payBusiness || editingPayment)}
         onOpenChange={(open) => {
           if (!open) {
-            setPayCompany(null);
+            setPayBusiness(null);
             setEditingPayment(null);
           }
         }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>
-              {editingPayment ? "Edit Payment" : "Enter Payment"}
-            </DialogTitle>
+            <DialogTitle>{editingPayment ? "Edit Payment" : "Enter Payment"}</DialogTitle>
             <DialogDescription>
-              {paymentModalLender ? (
+              {paymentModalBusiness ? (
                 <>
-                  {paymentModalLender.company_name}
-                  {paymentModalLender.contact_person ? ` (${paymentModalLender.contact_person})` : ""}
-                  {" • "}Remaining:{" "}
+                  {paymentModalBusiness.company_name}
+                  {paymentModalBusiness.contact_person ? ` (${paymentModalBusiness.contact_person})` : ""}
+                  {" • "}Max payable:{" "}
                   <span className="font-semibold text-foreground">
                     {formatCurrency(
-                      Number(paymentModalLender.current_outstanding_balance || 0) +
+                      Number(paymentModalBusiness.current_outstanding_balance || 0) +
                         (editingPayment ? Number(editingPayment.amount) : 0)
                     )}
                   </span>
@@ -616,7 +874,7 @@ export function LendersPage() {
             </div>
 
             <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
-              Automatically updates <strong className="text-foreground">Company Accounts → Expenses</strong> with the company name, paid amount, and date.
+              Automatically updates <strong className="text-foreground">Company Accounts → Expenses</strong> with this business name, paid amount, and date.
             </div>
 
             <DialogFooter>
@@ -624,7 +882,7 @@ export function LendersPage() {
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setPayCompany(null);
+                  setPayBusiness(null);
                   setEditingPayment(null);
                 }}
               >
@@ -642,80 +900,170 @@ export function LendersPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Payment History Dialog */}
+      {/* Complete Transaction History Dialog (Purchases + Payments Paid) */}
       <Dialog
-        open={Boolean(historyCompany)}
-        onOpenChange={(open) => !open && setHistoryCompanyId(null)}
+        open={Boolean(historyBusiness)}
+        onOpenChange={(open) => !open && setHistoryBusinessId(null)}
       >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
           <DialogHeader>
-            <DialogTitle>{historyCompany?.company_name} — Payment History</DialogTitle>
+            <DialogTitle>{historyBusiness?.company_name} — Entire Transaction History</DialogTitle>
             <DialogDescription>
-              Owner: {historyCompany?.contact_person || "—"} • Need to Pay:{" "}
-              {formatCurrency(Number(historyCompany?.opening_outstanding_balance || 0))} • Paid:{" "}
-              {formatCurrency(historyCompany ? paidByLender.get(historyCompany.id) || 0 : 0)} •
-              Remaining:{" "}
-              {formatCurrency(Number(historyCompany?.current_outstanding_balance || 0))}
+              Owner: {historyBusiness?.contact_person || "—"} • Opening:{" "}
+              {formatCurrency(Number(historyBusiness?.opening_outstanding_balance || 0))} •
+              Purchases:{" "}
+              {formatCurrency(historyBusiness ? purchasedByBiz.get(historyBusiness.id) || 0 : 0)} •
+              Paid: {formatCurrency(historyBusiness ? paidByBiz.get(historyBusiness.id) || 0 : 0)} •
+              Balance To Pay:{" "}
+              {formatCurrency(Number(historyBusiness?.current_outstanding_balance || 0))}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex justify-end">
-            {historyCompany && Number(historyCompany.current_outstanding_balance) > 0 && (
-              <Button
-                size="sm"
-                onClick={() => openEnterPayment(historyCompany)}
-              >
-                <Plus className="h-4 w-4" />
-                Enter Payment
-              </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex rounded-lg border border-border bg-muted/40 p-1">
+              {(
+                [
+                  { id: "all", label: "All Transactions" },
+                  { id: "purchase", label: "Purchases Done" },
+                  { id: "payment", label: "Payments Paid" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setHistoryFilter(tab.id)}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    historyFilter === tab.id
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {historyBusiness && (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => openAddPurchase(historyBusiness)}>
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  Add Purchase
+                </Button>
+                {Number(historyBusiness.current_outstanding_balance) > 0 && (
+                  <Button size="sm" onClick={() => openEnterPayment(historyBusiness)}>
+                    <Plus className="h-4 w-4" />
+                    Enter Payment
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
-          {historyPayments.length === 0 ? (
+          {historyItems.length === 0 ? (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              No payments entered for this company yet.
+              No purchases or payments recorded for this business yet.
             </div>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Date</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Details</TableHead>
                   <TableHead>Mode</TableHead>
-                  <TableHead>Notes</TableHead>
-                  <TableHead className="text-right">Paid Amount</TableHead>
-                  <TableHead className="text-right">Edit</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {historyPayments.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell className="whitespace-nowrap">{formatDate(p.payment_date)}</TableCell>
+                {historyItems.map((item) => (
+                  <TableRow key={`${item.kind}-${item.id}`}>
+                    <TableCell className="whitespace-nowrap">{formatDate(item.date)}</TableCell>
                     <TableCell>
-                      <Badge variant={p.payment_method === "cash" ? "secondary" : "info"}>
-                        {p.payment_method === "cash" ? "Cash" : "UPI"}
+                      {item.kind === "purchase" ? (
+                        <Badge variant="warning" className="gap-1">
+                          <ArrowUpRight className="h-3 w-3" />
+                          Purchase
+                        </Badge>
+                      ) : (
+                        <Badge variant="success" className="gap-1">
+                          <ArrowDownLeft className="h-3 w-3" />
+                          Payment Paid
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-[260px] text-xs">{item.details}</TableCell>
+                    <TableCell>
+                      <Badge variant={item.mode === "cash" ? "secondary" : item.mode === "upi" ? "info" : "outline"}>
+                        {item.mode === "cash" ? "Cash" : item.mode === "upi" ? "UPI" : item.mode}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {p.notes || "—"}
-                    </TableCell>
-                    <TableCell className="text-right font-semibold text-emerald-500">
-                      {formatCurrency(Number(p.amount))}
+                    <TableCell
+                      className={`text-right font-semibold ${
+                        item.kind === "purchase" ? "text-amber-500" : "text-emerald-500"
+                      }`}
+                    >
+                      {item.kind === "purchase" ? "+" : "-"}
+                      {formatCurrency(item.amount)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => openEditPayment(p)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Edit
-                      </Button>
+                      <div className="inline-flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            item.kind === "purchase"
+                              ? openEditPurchase(item.raw)
+                              : openEditPayment(item.raw)
+                          }
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => setDeleteTarget(item)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Purchase / Payment Confirmation */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Delete {deleteTarget?.kind === "purchase" ? "Purchase" : "Payment"} Entry
+            </DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete this {deleteTarget?.kind} of{" "}
+              {formatCurrency(deleteTarget?.amount || 0)} ({deleteTarget?.details})?
+              {deleteTarget?.kind === "payment"
+                ? " Your Cash/UPI balance, linked Accounts Expense, and business balance to pay will be restored."
+                : " The business balance to pay will be adjusted accordingly."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteHistoryMutation.isPending}
+              onClick={() => deleteHistoryMutation.mutate()}
+            >
+              {deleteHistoryMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

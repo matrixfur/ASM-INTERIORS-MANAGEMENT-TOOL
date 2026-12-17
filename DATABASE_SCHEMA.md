@@ -8,6 +8,7 @@ All database objects live in `supabase/migrations/`:
 - `0005_weekly_payroll_advances_archive.sql` — Flexible shift editing (`0..10`), weekend weekly payroll columns, `salary_advance_repayments` + `settle_employee_advance` RPC, overpayment-to-advance auto-conversion in `record_salary_payment`, and `deleted_employees` + `permanently_delete_employee` archive RPC.
 - `0006_simplified_accounts_lenders.sql` — Simplified Cash/UPI Income & Expense RPCs (`ensure_mode_account`, `record_simple_account_entry`, `update_simple_account_entry`) and Lender Company payment & edit synchronization (`record_lender_payment`, `update_lender_payment`, `update_lender_company`).
 - `0007_delete_account_entry.sql` — Safe atomic `delete_account_entry` RPC that restores Cash/UPI balances and keeps linked Lender balances synchronized when an account entry is deleted.
+- `0008_businesses_projects_pollachi.sql` — Businesses Purchase ledger RPCs (`record_business_purchase`, `update_business_purchase`, `delete_business_purchase`, `delete_business_payment`), Interior Project daily progress & percentage/deadline tracking (`progress_percent`, `progress_date`), and Attendance `branch` (`main` | `pollachi`) tracking.
 
 ## Core Tables & Relationships
 

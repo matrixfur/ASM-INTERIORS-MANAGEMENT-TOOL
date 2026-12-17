@@ -9,6 +9,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  MapPin,
   Search,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -38,8 +39,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   calculateShiftSalary,
   deriveDailyRate,
+  filterAttendanceByBranch,
   getWeekBounds,
   SHIFT_OPTIONS,
+  summarizeBranchPeriodAttendance,
   summarizeEmployeeMonthAttendance,
   summarizeEmployeePeriodAttendance,
 } from "@/lib/attendanceUtils";
@@ -54,7 +57,7 @@ import { listEmployees } from "@/services/employeeService";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
 import { listProjects } from "@/services/projectService";
 import { useAuthStore } from "@/stores/authStore";
-import type { Employee } from "@/types/database";
+import type { AttendanceBranch, Employee } from "@/types/database";
 
 export function AttendancePage() {
   const queryClient = useQueryClient();
@@ -68,6 +71,8 @@ export function AttendancePage() {
   const [search, setSearch] = useState("");
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [projectDraft, setProjectDraft] = useState<Record<string, string>>({});
+  const [branchDraft, setBranchDraft] = useState<Record<string, AttendanceBranch>>({});
+  const [weeklyBranchFilter, setWeeklyBranchFilter] = useState<"all" | AttendanceBranch>("all");
   const [bulkPending, setBulkPending] = useState(false);
 
   // Modal for adjusting any past/present date's shift (preset or custom multiplier)
@@ -75,6 +80,7 @@ export function AttendancePage() {
     employee: Employee;
     dateStr: string;
     shift: string;
+    branch: AttendanceBranch;
     notes: string;
     projectId: string;
   } | null>(null);
@@ -123,19 +129,12 @@ export function AttendancePage() {
     return new Map(dayRecords.map((r) => [r.employee_id, r]));
   }, [dayRecords]);
 
-  const weekMap = useMemo(() => {
-    const map = new Map<string, typeof weekRecords[number]>();
-    for (const r of weekRecords) {
-      map.set(`${r.employee_id}:${r.attendance_date}`, r);
-    }
-    return map;
-  }, [weekRecords]);
-
   const markMutation = useMutation({
     mutationFn: (payload: {
       employee_id: string;
       attendance_date?: string;
       shift_multiplier: number;
+      branch?: AttendanceBranch;
       project_id?: string | null;
       notes?: string | null;
     }) =>
@@ -143,12 +142,14 @@ export function AttendancePage() {
         employee_id: payload.employee_id,
         attendance_date: payload.attendance_date || selectedDate,
         shift_multiplier: payload.shift_multiplier,
+        branch: payload.branch || "main",
         project_id: payload.project_id,
         notes: payload.notes,
       }),
     onSuccess: (saved) => {
+      const branchLabel = (saved.branch || "main") === "pollachi" ? "Pollachi" : "Main";
       toast.success(
-        `Shift (${saved.shift_multiplier}x) saved for ${formatDate(saved.attendance_date)} • Earned ${formatCurrency(saved.earned_amount)}`
+        `Shift (${saved.shift_multiplier}x • ${branchLabel}) saved for ${formatDate(saved.attendance_date)} • Earned ${formatCurrency(saved.earned_amount)}`
       );
       queryClient.invalidateQueries({ queryKey: ["attendance-day"] });
       queryClient.invalidateQueries({ queryKey: ["attendance-week"] });
@@ -174,6 +175,7 @@ export function AttendancePage() {
             employee_id: emp.id,
             attendance_date: selectedDate,
             shift_multiplier: 1,
+            branch: branchDraft[emp.id] || "main",
             project_id: projectDraft[emp.id] || null,
             notes: notesDraft[emp.id] || null,
           })
@@ -191,10 +193,29 @@ export function AttendancePage() {
     }
   };
 
+  const filteredWeekRecords = useMemo(
+    () => filterAttendanceByBranch(weekRecords, weeklyBranchFilter),
+    [weekRecords, weeklyBranchFilter]
+  );
+
+  const filteredWeekMap = useMemo(() => {
+    const map = new Map<string, typeof weekRecords[number]>();
+    for (const r of filteredWeekRecords) {
+      map.set(`${r.employee_id}:${r.attendance_date}`, r);
+    }
+    return map;
+  }, [filteredWeekRecords]);
+
   const weeklySummaryRows = useMemo(() => {
-    return activeEmployees.map((emp) => {
+    const rows = activeEmployees.map((emp) => {
       const summary = summarizeEmployeePeriodAttendance(
-        weekRecords,
+        filteredWeekRecords,
+        emp.id,
+        week.weekStart,
+        week.weekEnd
+      );
+      const pollachiSummary = summarizeEmployeePeriodAttendance(
+        filterAttendanceByBranch(weekRecords, "pollachi"),
         emp.id,
         week.weekStart,
         week.weekEnd
@@ -203,9 +224,13 @@ export function AttendancePage() {
         employee: emp,
         dailyRate: deriveDailyRate(emp.salary_type, Number(emp.salary_amount)),
         ...summary,
+        pollachiShifts: pollachiSummary.totalShifts,
+        pollachiEarned: pollachiSummary.totalEarned,
       };
     });
-  }, [activeEmployees, weekRecords, week.weekStart, week.weekEnd]);
+    if (weeklyBranchFilter === "all") return rows;
+    return rows.filter((r) => r.daysMarked > 0);
+  }, [activeEmployees, filteredWeekRecords, weekRecords, week.weekStart, week.weekEnd, weeklyBranchFilter]);
 
   const monthlySummaryRows = useMemo(() => {
     return activeEmployees.map((emp) => {
@@ -220,8 +245,16 @@ export function AttendancePage() {
 
   const totalDayPayout = dayRecords.reduce((s, r) => s + Number(r.earned_amount || 0), 0);
   const totalDayShifts = dayRecords.reduce((s, r) => s + Number(r.shift_multiplier || 0), 0);
-  const totalWeekPayout = weekRecords.reduce((s, r) => s + Number(r.earned_amount || 0), 0);
-  const totalWeekShifts = weekRecords.reduce((s, r) => s + Number(r.shift_multiplier || 0), 0);
+  const totalWeekPayout = filteredWeekRecords.reduce((s, r) => s + Number(r.earned_amount || 0), 0);
+  const totalWeekShifts = filteredWeekRecords.reduce((s, r) => s + Number(r.shift_multiplier || 0), 0);
+  const mainWeekStats = useMemo(
+    () => summarizeBranchPeriodAttendance(weekRecords, week.weekStart, week.weekEnd, "main"),
+    [weekRecords, week.weekStart, week.weekEnd]
+  );
+  const pollachiWeekStats = useMemo(
+    () => summarizeBranchPeriodAttendance(weekRecords, week.weekStart, week.weekEnd, "pollachi"),
+    [weekRecords, week.weekStart, week.weekEnd]
+  );
 
   const shiftDateBy = (delta: number) => {
     const next = format(addDays(parseISO(selectedDate), delta), "yyyy-MM-dd");
@@ -369,6 +402,7 @@ export function AttendancePage() {
                     <TableRow>
                       <TableHead>Employee</TableHead>
                       <TableHead>Daily Rate</TableHead>
+                      <TableHead>Branch</TableHead>
                       <TableHead>Select / Change Shift</TableHead>
                       <TableHead>Project / Notes</TableHead>
                       <TableHead className="text-right">Day Salary</TableHead>
@@ -389,6 +423,8 @@ export function AttendancePage() {
                           : 0;
                       const projectId = projectDraft[emp.id] ?? existing?.project_id ?? "";
                       const noteVal = notesDraft[emp.id] ?? existing?.notes ?? "";
+                      const empBranch: AttendanceBranch =
+                        branchDraft[emp.id] ?? existing?.branch ?? "main";
 
                       return (
                         <TableRow key={emp.id}>
@@ -405,6 +441,44 @@ export function AttendancePage() {
                             </p>
                           </TableCell>
                           <TableCell>
+                            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+                              {(["main", "pollachi"] as const).map((b) => {
+                                const isActiveBranch = empBranch === b;
+                                return (
+                                  <button
+                                    key={b}
+                                    type="button"
+                                    disabled={!canMark || markMutation.isPending}
+                                    onClick={() => {
+                                      setBranchDraft((prev) => ({ ...prev, [emp.id]: b }));
+                                      if (existing && (existing.branch || "main") !== b) {
+                                        markMutation.mutate({
+                                          employee_id: emp.id,
+                                          attendance_date: selectedDate,
+                                          shift_multiplier: Number(existing.shift_multiplier),
+                                          branch: b,
+                                          project_id: projectId || null,
+                                          notes: noteVal || null,
+                                        });
+                                      }
+                                    }}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-[11px] font-semibold transition",
+                                      isActiveBranch
+                                        ? b === "pollachi"
+                                          ? "bg-amber-500 text-white shadow-xs"
+                                          : "bg-primary text-primary-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground",
+                                      !canMark && "cursor-not-allowed opacity-60"
+                                    )}
+                                  >
+                                    {b === "pollachi" ? "Pollachi" : "Main"}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </TableCell>
+                          <TableCell>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {SHIFT_OPTIONS.map((opt) => {
                                 const active = currentShift === opt.value;
@@ -418,6 +492,7 @@ export function AttendancePage() {
                                         employee_id: emp.id,
                                         attendance_date: selectedDate,
                                         shift_multiplier: opt.value,
+                                        branch: empBranch,
                                         project_id: projectId || null,
                                         notes: noteVal || null,
                                       })
@@ -444,6 +519,7 @@ export function AttendancePage() {
                                       employee: emp,
                                       dateStr: selectedDate,
                                       shift: String(currentShift ?? 1),
+                                      branch: empBranch,
                                       notes: noteVal,
                                       projectId,
                                     })
@@ -493,15 +569,20 @@ export function AttendancePage() {
                           </TableCell>
                           <TableCell className="text-right">
                             {existing ? (
-                              <div>
+                              <div className="space-y-1">
                                 <p className="text-sm font-bold text-cobalt-600 dark:text-cobalt-400">
                                   {formatCurrency(existing.earned_amount || preview)}
                                 </p>
-                                <Badge variant={existing.shift_multiplier === 0 ? "destructive" : "success"}>
-                                  {existing.shift_multiplier === 0
-                                    ? "Absent"
-                                    : `${existing.shift_multiplier}x Shift`}
-                                </Badge>
+                                <div className="flex justify-end gap-1">
+                                  {(existing.branch || "main") === "pollachi" && (
+                                    <Badge variant="warning">Pollachi</Badge>
+                                  )}
+                                  <Badge variant={existing.shift_multiplier === 0 ? "destructive" : "success"}>
+                                    {existing.shift_multiplier === 0
+                                      ? "Absent"
+                                      : `${existing.shift_multiplier}x Shift`}
+                                  </Badge>
+                                </div>
                               </div>
                             ) : (
                               <span className="text-xs text-muted-foreground">Not marked</span>
@@ -519,16 +600,80 @@ export function AttendancePage() {
 
         {/* TAB 2: WEEKLY SUMMARY (Mon - Sun) with inline click-to-edit previous shifts */}
         <TabsContent value="weekly">
+          <div className="mb-4 grid gap-4 sm:grid-cols-3">
+            <Card className="rounded-2xl">
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground">All Branches (Week Total)</p>
+                <p className="mt-1 text-lg font-bold">
+                  {formatCurrency(mainWeekStats.totalEarned + pollachiWeekStats.totalEarned)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {mainWeekStats.totalShifts + pollachiWeekStats.totalShifts} total shifts
+                </p>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl">
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground">Main Branch (Weekly)</p>
+                <p className="mt-1 text-lg font-bold">{formatCurrency(mainWeekStats.totalEarned)}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {mainWeekStats.staffCount} staff • {mainWeekStats.totalShifts} shifts
+                </p>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl border-amber-500/40 bg-amber-500/10">
+              <CardContent className="p-4">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  <MapPin className="h-3.5 w-3.5" />
+                  Pollachi Branch (Weekly)
+                </p>
+                <p className="mt-1 text-lg font-bold text-amber-600 dark:text-amber-400">
+                  {formatCurrency(pollachiWeekStats.totalEarned)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {pollachiWeekStats.staffCount} staff • {pollachiWeekStats.totalShifts} shifts
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
           <Card className="rounded-2xl">
             <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <CardTitle>Weekly Attendance & Shift Summary</CardTitle>
+                <CardTitle>
+                  Weekly Attendance {weeklyBranchFilter === "pollachi" ? "• Pollachi Branch" : weeklyBranchFilter === "main" ? "• Main Branch" : "& Shift Summary"}
+                </CardTitle>
                 <CardDescription>
-                  {week.label} • {totalWeekShifts} total shifts • Weekly Wage Total:{" "}
-                  <strong className="text-foreground">{formatCurrency(totalWeekPayout)}</strong>. Click any day cell to adjust its shift.
+                  {week.label} • {totalWeekShifts} shifts ({weeklyBranchFilter === "all" ? "All Branches" : weeklyBranchFilter === "pollachi" ? "Pollachi" : "Main"}) • Wage Total:{" "}
+                  <strong className="text-foreground">{formatCurrency(totalWeekPayout)}</strong>. Click any day cell to adjust shift or branch.
                 </CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-lg border border-border bg-muted/40 p-1">
+                  {(
+                    [
+                      { id: "all", label: "All Branches" },
+                      { id: "main", label: "Main" },
+                      { id: "pollachi", label: "Pollachi" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setWeeklyBranchFilter(item.id)}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                        weeklyBranchFilter === item.id
+                          ? item.id === "pollachi"
+                            ? "bg-amber-500 text-white shadow-sm"
+                          : "bg-primary text-primary-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex items-center gap-1 rounded-xl border border-border bg-background p-1">
                   <Button
                     size="icon"
@@ -566,10 +711,13 @@ export function AttendancePage() {
                         ...week.days.map((d) => ({
                           header: `${d.shortDay} ${d.shortDate}`,
                           accessor: (r: typeof weeklySummaryRows[number]) => {
-                            const rec = weekMap.get(`${r.employee.id}:${d.dateStr}`);
-                            return rec ? Number(rec.shift_multiplier) : "-";
+                            const rec = filteredWeekMap.get(`${r.employee.id}:${d.dateStr}`);
+                            if (!rec) return "-";
+                            return `${Number(rec.shift_multiplier)}${(rec.branch || "main") === "pollachi" ? " (Pollachi)" : ""}`;
                           },
                         })),
+                        { header: "Pollachi Shifts", accessor: (r) => r.pollachiShifts },
+                        { header: "Pollachi Wage (INR)", accessor: (r) => r.pollachiEarned },
                         { header: "Week Shifts", accessor: (r) => r.totalShifts },
                         { header: "Week Salary (INR)", accessor: (r) => r.totalEarned },
                       ],
@@ -619,6 +767,7 @@ export function AttendancePage() {
                           <div className="text-[10px] font-normal">{d.shortDate}</div>
                         </TableHead>
                       ))}
+                      <TableHead className="text-right">Pollachi</TableHead>
                       <TableHead className="text-right">Shifts</TableHead>
                       <TableHead className="text-right">Week Salary</TableHead>
                     </TableRow>
@@ -631,8 +780,9 @@ export function AttendancePage() {
                           <p className="text-[11px] text-muted-foreground">{row.employee.employee_code}</p>
                         </TableCell>
                         {week.days.map((d) => {
-                          const rec = weekMap.get(`${row.employee.id}:${d.dateStr}`);
+                          const rec = filteredWeekMap.get(`${row.employee.id}:${d.dateStr}`);
                           const shiftVal = rec ? Number(rec.shift_multiplier) : null;
+                          const isPollachi = (rec?.branch || "main") === "pollachi";
                           return (
                             <TableCell key={d.dateStr} className="text-center">
                               <button
@@ -643,26 +793,46 @@ export function AttendancePage() {
                                     employee: row.employee,
                                     dateStr: d.dateStr,
                                     shift: String(shiftVal ?? 1),
+                                    branch: rec?.branch || "main",
                                     notes: rec?.notes || "",
                                     projectId: rec?.project_id || "",
                                   })
                                 }
                                 title={canMark ? `Edit ${row.employee.full_name} shift on ${d.shortDate}` : ""}
                                 className={cn(
-                                  "inline-flex min-w-9 items-center justify-center rounded-full px-2 py-0.5 text-xs font-semibold transition",
+                                  "inline-flex min-w-9 items-center justify-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold transition",
                                   shiftVal === null
                                     ? "border border-dashed border-border text-muted-foreground hover:border-cobalt-600"
                                     : shiftVal === 0
                                     ? "bg-destructive/15 text-destructive"
+                                    : isPollachi
+                                    ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500 hover:text-white"
                                     : "bg-cobalt-600/15 text-cobalt-600 dark:text-cobalt-400 hover:bg-cobalt-600 hover:text-white",
                                   !canMark && "cursor-default"
                                 )}
                               >
                                 {shiftVal === null ? "—" : shiftVal === 0 ? "A" : `${shiftVal}x`}
+                                {isPollachi && shiftVal !== null && shiftVal > 0 && (
+                                  <span className="text-[9px] font-bold">P</span>
+                                )}
                               </button>
                             </TableCell>
                           );
                         })}
+                        <TableCell className="text-right text-xs">
+                          {row.pollachiShifts > 0 ? (
+                            <div>
+                              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                {row.pollachiShifts}x
+                              </span>
+                              <p className="text-[10px] text-muted-foreground">
+                                {formatCurrency(row.pollachiEarned)}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right text-xs font-bold">
                           {row.totalShifts}
                         </TableCell>
@@ -846,6 +1016,31 @@ export function AttendancePage() {
               </div>
 
               <div className="space-y-1.5">
+                <Label>Branch Location</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["main", "pollachi"] as const).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() =>
+                        setEditModal((prev) => (prev ? { ...prev, branch: b } : null))
+                      }
+                      className={cn(
+                        "rounded-lg border px-3 py-2 text-xs font-semibold transition",
+                        editModal.branch === b
+                          ? b === "pollachi"
+                            ? "border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                            : "border-primary bg-primary/15 text-primary"
+                          : "border-border text-muted-foreground hover:bg-muted"
+                      )}
+                    >
+                      {b === "pollachi" ? "Pollachi Branch" : "Main Branch"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
                 <Label>Remarks</Label>
                 <Input
                   value={editModal.notes}
@@ -873,6 +1068,7 @@ export function AttendancePage() {
                   employee_id: editModal.employee.id,
                   attendance_date: editModal.dateStr,
                   shift_multiplier: parsed,
+                  branch: editModal.branch,
                   project_id: editModal.projectId || null,
                   notes: editModal.notes || null,
                 });

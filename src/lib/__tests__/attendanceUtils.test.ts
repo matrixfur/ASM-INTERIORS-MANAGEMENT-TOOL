@@ -3,7 +3,9 @@ import {
   calculatePaymentAndOverpayment,
   calculateShiftSalary,
   deriveDailyRate,
+  filterAttendanceByBranch,
   getWeekBounds,
+  summarizeBranchPeriodAttendance,
   summarizeEmployeeMonthAttendance,
   summarizeEmployeePeriodAttendance,
 } from "../attendanceUtils";
@@ -121,11 +123,66 @@ describe("attendanceUtils shift salary, weekly summary & overpayment calculation
       overpaidToAdvance: 0,
     });
 
-    // Partial payout: earned 4000, paid 2500 -> settles 2500, 1500 remains pending
-    expect(calculatePaymentAndOverpayment(4000, 0, 0, 2500)).toEqual({
+    expect(
+      calculatePaymentAndOverpayment(4000, 0, 0, 2500)
+    ).toEqual({
       netPayable: 4000,
       salarySettled: 2500,
       overpaidToAdvance: 0,
+    });
+  });
+
+  it("summarizes Pollachi branch attendance separately while keeping salary intact", () => {
+    const bounds = getWeekBounds("2026-12-16");
+    const records: EmployeeAttendance[] = [
+      {
+        id: "p1",
+        employee_id: "emp-1",
+        attendance_date: "2026-12-14",
+        salary_month: "2026-12",
+        shift_multiplier: 1.5,
+        daily_rate_snapshot: 1000,
+        earned_amount: 1500,
+        branch: "pollachi",
+        project_id: null,
+        notes: null,
+        marked_by: "mgr-1",
+        created_at: "2026-12-14T08:00:00Z",
+        updated_at: "2026-12-14T08:00:00Z",
+      },
+      {
+        id: "m1",
+        employee_id: "emp-2",
+        attendance_date: "2026-12-15",
+        salary_month: "2026-12",
+        shift_multiplier: 2,
+        daily_rate_snapshot: 800,
+        earned_amount: 1600,
+        branch: "main",
+        project_id: null,
+        notes: null,
+        marked_by: "mgr-1",
+        created_at: "2026-12-15T08:00:00Z",
+        updated_at: "2026-12-15T08:00:00Z",
+      },
+    ];
+
+    expect(filterAttendanceByBranch(records, "pollachi")).toHaveLength(1);
+    expect(
+      summarizeBranchPeriodAttendance(records, bounds.weekStart, bounds.weekEnd, "pollachi")
+    ).toEqual({
+      staffCount: 1,
+      presentDays: 1,
+      totalShifts: 1.5,
+      totalEarned: 1500,
+    });
+    expect(
+      summarizeBranchPeriodAttendance(records, bounds.weekStart, bounds.weekEnd, "main")
+    ).toEqual({
+      staffCount: 1,
+      presentDays: 1,
+      totalShifts: 2,
+      totalEarned: 1600,
     });
   });
 });

@@ -252,7 +252,7 @@ export function CompanyAccountsPage() {
         <div>
           <h1 className="font-display text-2xl font-bold">Company Accounts</h1>
           <p className="text-xs text-muted-foreground">
-            Simple Income & Expense book by Cash or UPI. Payments recorded under Lenders appear here in Expenses automatically.
+            Simple Income & Expense book by Cash or UPI. Payments recorded under Businesses appear here in Expenses automatically.
           </p>
         </div>
 
@@ -471,7 +471,7 @@ export function CompanyAccountsPage() {
                         <p className="font-medium leading-tight">{tx.description}</p>
                         {isLenderSynced && (
                           <p className="mt-0.5 text-[11px] text-primary">
-                            Lender Payment • {tx.lender?.company_name || "Synced"}
+                            Business Payment • {tx.lender?.company_name || "Synced"}
                           </p>
                         )}
                         {!isLenderSynced && tx.notes && (
@@ -499,7 +499,7 @@ export function CompanyAccountsPage() {
                             <span className="mr-1 text-[11px] text-muted-foreground">Reversed</span>
                           ) : isLenderSynced ? (
                             <Button asChild size="sm" variant="ghost" className="text-xs text-primary">
-                              <Link to="/owner/lenders">Edit in Lenders</Link>
+                              <Link to="/owner/businesses">Edit in Businesses</Link>
                             </Button>
                           ) : (
                             <>
@@ -737,7 +737,7 @@ export function CompanyAccountsPage() {
               {formatCurrency(Number(deleteTx?.amount || 0))})?
               {" "}Your Cash / UPI balance will be restored automatically
               {deleteTx?.lender_id
-                ? ", and the matching payment in Lenders will also be removed with its remaining balance restored."
+                ? ", and the matching payment in Businesses will also be removed with its remaining balance restored."
                 : "."}
             </DialogDescription>
           </DialogHeader>

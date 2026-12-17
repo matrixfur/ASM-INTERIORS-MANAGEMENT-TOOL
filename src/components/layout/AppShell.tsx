@@ -72,7 +72,7 @@ export function AppShell() {
         { label: "Requests", to: "/owner/employee-requests", icon: UserCheck },
         { label: "Salaries", to: "/owner/salaries", icon: Wallet },
         { label: "Accounts", to: "/owner/accounts", icon: Building2 },
-        { label: "Lenders", to: "/owner/lenders", icon: CreditCard },
+        { label: "Businesses", to: "/owner/businesses", icon: CreditCard },
         { label: "Reports", to: "/owner/reports", icon: FileSpreadsheet },
         { label: "Activity", to: "/owner/activity", icon: Activity },
         { label: "Settings", to: "/owner/settings", icon: Settings },

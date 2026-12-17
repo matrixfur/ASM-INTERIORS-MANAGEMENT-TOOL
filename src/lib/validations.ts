@@ -77,7 +77,7 @@ export const orderProjectSchema = z.object({
   description: z.string().optional(),
   order_date: z.string().min(1, "Order date is required"),
   start_date: z.string().optional(),
-  expected_completion_date: z.string().optional(),
+  expected_completion_date: z.string().min(1, "Project deadline is required"),
   duration_days: z.coerce.number().int().min(0).optional(),
   budget: z.coerce.number().min(0, "Budget cannot be negative"),
   assigned_manager_id: z.string().optional(),
