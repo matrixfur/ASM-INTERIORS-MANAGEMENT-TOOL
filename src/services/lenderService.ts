@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import { generateIdempotencyKey } from "@/lib/utils";
 import type { Lender, Loan, LoanPayment } from "@/types/database";
 
 export async function listLenders(): Promise<Lender[]> {
@@ -62,4 +63,64 @@ export async function listLenderLedger(lenderId?: string) {
     loans: (loansRes.data ?? []) as Loan[],
     payments: (paymentsRes.data ?? []) as LoanPayment[],
   };
+}
+
+export async function recordLenderPayment(payload: {
+  lender_id: string;
+  payment_date: string;
+  amount: number;
+  payment_mode: "cash" | "upi";
+  notes?: string;
+}): Promise<LoanPayment> {
+  const { data, error } = await supabase.rpc("record_lender_payment", {
+    p_lender_id: payload.lender_id,
+    p_payment_date: payload.payment_date,
+    p_amount: payload.amount,
+    p_payment_mode: payload.payment_mode,
+    p_notes: payload.notes?.trim() || null,
+    p_idempotency_key: generateIdempotencyKey("lender-pay"),
+  });
+
+  if (error) throw error;
+  return data as LoanPayment;
+}
+
+export async function updateLenderPayment(payload: {
+  loan_payment_id: string;
+  payment_date: string;
+  amount: number;
+  payment_mode: "cash" | "upi";
+  notes?: string;
+}): Promise<LoanPayment> {
+  const { data, error } = await supabase.rpc("update_lender_payment", {
+    p_loan_payment_id: payload.loan_payment_id,
+    p_payment_date: payload.payment_date,
+    p_amount: payload.amount,
+    p_payment_mode: payload.payment_mode,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as LoanPayment;
+}
+
+export async function updateLenderCompany(payload: {
+  lender_id: string;
+  company_name: string;
+  owner_name: string;
+  total_to_pay: number;
+  phone?: string;
+  notes?: string;
+}): Promise<Lender> {
+  const { data, error } = await supabase.rpc("update_lender_company", {
+    p_lender_id: payload.lender_id,
+    p_company_name: payload.company_name.trim(),
+    p_owner_name: payload.owner_name.trim(),
+    p_total_to_pay: payload.total_to_pay,
+    p_phone: payload.phone?.trim() || null,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as Lender;
 }

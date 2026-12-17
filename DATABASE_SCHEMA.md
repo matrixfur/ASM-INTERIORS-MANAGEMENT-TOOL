@@ -6,6 +6,7 @@ All database objects live in `supabase/migrations/`:
 - `0003_business_rpcs.sql` — Atomic `SECURITY DEFINER` RPCs and `supabase_realtime` publication setup.
 - `0004_employee_shifts.sql` — Shift-based employee attendance (`0, 1, 1.5, 2, 2.5, 3`), Manager attendance permissions, and `upsert_employee_attendance` RPC.
 - `0005_weekly_payroll_advances_archive.sql` — Flexible shift editing (`0..10`), weekend weekly payroll columns, `salary_advance_repayments` + `settle_employee_advance` RPC, overpayment-to-advance auto-conversion in `record_salary_payment`, and `deleted_employees` + `permanently_delete_employee` archive RPC.
+- `0006_simplified_accounts_lenders.sql` — Simplified Cash/UPI Income & Expense RPCs (`ensure_mode_account`, `record_simple_account_entry`, `update_simple_account_entry`) and Lender Company payment & edit synchronization (`record_lender_payment`, `update_lender_payment`, `update_lender_company`).
 
 ## Core Tables & Relationships
 

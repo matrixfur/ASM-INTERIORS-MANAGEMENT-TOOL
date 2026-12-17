@@ -146,3 +146,48 @@ export async function reverseCompanyTransaction(transactionId: string, reason: s
   if (error) throw error;
   return data as AccountTransaction;
 }
+
+export async function recordSimpleAccountEntry(payload: {
+  date: string;
+  entry_type: "income" | "operating_expense";
+  particulars: string;
+  payment_mode: "cash" | "upi";
+  amount: number;
+  notes?: string;
+}): Promise<AccountTransaction> {
+  const { data, error } = await supabase.rpc("record_simple_account_entry", {
+    p_date: payload.date,
+    p_entry_type: payload.entry_type,
+    p_particulars: payload.particulars.trim(),
+    p_payment_mode: payload.payment_mode,
+    p_amount: payload.amount,
+    p_notes: payload.notes?.trim() || null,
+    p_idempotency_key: generateIdempotencyKey("acc-entry"),
+  });
+
+  if (error) throw error;
+  return data as AccountTransaction;
+}
+
+export async function updateSimpleAccountEntry(payload: {
+  transaction_id: string;
+  date: string;
+  entry_type: "income" | "operating_expense";
+  particulars: string;
+  payment_mode: "cash" | "upi";
+  amount: number;
+  notes?: string;
+}): Promise<AccountTransaction> {
+  const { data, error } = await supabase.rpc("update_simple_account_entry", {
+    p_transaction_id: payload.transaction_id,
+    p_date: payload.date,
+    p_entry_type: payload.entry_type,
+    p_particulars: payload.particulars.trim(),
+    p_payment_mode: payload.payment_mode,
+    p_amount: payload.amount,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) throw error;
+  return data as AccountTransaction;
+}
