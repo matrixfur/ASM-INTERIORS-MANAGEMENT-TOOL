@@ -499,7 +499,7 @@ export function CompanyAccountsPage() {
                             <span className="mr-1 text-[11px] text-muted-foreground">Reversed</span>
                           ) : isLenderSynced ? (
                             <Button asChild size="sm" variant="ghost" className="text-xs text-primary">
-                              <Link to="/owner/businesses">Edit in Businesses</Link>
+                              <Link to={`/owner/businesses/${tx.lender_id}`}>Open Business</Link>
                             </Button>
                           ) : (
                             <>

@@ -12,6 +12,7 @@ import { ManagerDashboardPage } from "@/features/dashboard/ManagerDashboardPage"
 import { OwnerDashboardPage } from "@/features/dashboard/OwnerDashboardPage";
 import { EmployeeRequestsPage } from "@/features/employee-requests/EmployeeRequestsPage";
 import { EmployeesPage } from "@/features/employees/EmployeesPage";
+import { BusinessDetailPage } from "@/features/lenders/BusinessDetailPage";
 import { LendersPage } from "@/features/lenders/LendersPage";
 import { ManagersPage } from "@/features/managers/ManagersPage";
 import { OrdersPage } from "@/features/orders/OrdersPage";
@@ -67,7 +68,9 @@ export default function App() {
               <Route path="projects" element={<ProjectsPage />} />
               <Route path="accounts" element={<CompanyAccountsPage />} />
               <Route path="businesses" element={<LendersPage />} />
+              <Route path="businesses/:businessId" element={<BusinessDetailPage />} />
               <Route path="lenders" element={<LendersPage />} />
+              <Route path="lenders/:businessId" element={<BusinessDetailPage />} />
               <Route path="analytics" element={<FinancialAnalyticsPage />} />
               <Route path="reports" element={<ReportsPage />} />
               <Route path="activity" element={<ActivityLogsPage />} />
