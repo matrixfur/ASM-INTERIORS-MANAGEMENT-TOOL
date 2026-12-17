@@ -18,6 +18,7 @@ import { ManagersPage } from "@/features/managers/ManagersPage";
 import { OrdersPage } from "@/features/orders/OrdersPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
+import { LabourAdvanceDetailPage } from "@/features/salaries/LabourAdvanceDetailPage";
 import { SalariesPage } from "@/features/salaries/SalariesPage";
 import { ActivityLogsPage } from "@/features/settings/ActivityLogsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -64,6 +65,7 @@ export default function App() {
               <Route path="attendance" element={<AttendancePage />} />
               <Route path="employee-requests" element={<EmployeeRequestsPage />} />
               <Route path="salaries" element={<SalariesPage />} />
+              <Route path="salaries/advances/:employeeId" element={<LabourAdvanceDetailPage />} />
               <Route path="orders" element={<OrdersPage />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route path="accounts" element={<CompanyAccountsPage />} />
@@ -93,6 +95,7 @@ export default function App() {
               </Route>
               <Route element={<ProtectedRoute requiredPermission="can_view_salaries" />}>
                 <Route path="salaries" element={<SalariesPage />} />
+                <Route path="salaries/advances/:employeeId" element={<LabourAdvanceDetailPage />} />
               </Route>
               <Route element={<ProtectedRoute requiredPermission="can_view_projects" />}>
                 <Route path="orders" element={<OrdersPage />} />

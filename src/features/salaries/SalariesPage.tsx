@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { addDays, format, parseISO } from "date-fns";
 import {
+  ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -76,9 +78,12 @@ type PaymentForm = z.infer<typeof salaryPaymentSchema>;
 type AdvanceForm = z.infer<typeof salaryAdvanceSchema>;
 
 export function SalariesPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { profile, hasPermission } = useAuthStore();
   const canManage = profile?.role === "owner" || hasPermission("can_manage_salaries");
+  const basePath = profile?.role === "owner" ? "/owner" : "/manager";
 
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const [cycleMode, setCycleMode] = useState<"weekly" | "monthly">("weekly");
@@ -575,7 +580,7 @@ export function SalariesPage() {
         </div>
       </div>
 
-      <Tabs defaultValue="accounts">
+      <Tabs defaultValue={searchParams.get("tab") || "accounts"}>
         <TabsList>
           <TabsTrigger value="accounts">
             {cycleMode === "weekly" ? "Weekend Payroll Sheet" : "Monthly Salary Accounts"}
@@ -815,6 +820,118 @@ export function SalariesPage() {
 
         <TabsContent value="advances">
           <div className="space-y-6">
+            {/* Separate Labour Advance Spaces Directory */}
+            <Card className="rounded-2xl">
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle>Labour Advance Spaces</CardTitle>
+                  <CardDescription>
+                    Select any worker to open their own Advance & Settlement workspace (Pay, Edit, Settle, Delete & Export).
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={advSearch}
+                    onChange={(e) => setAdvSearch(e.target.value)}
+                    placeholder="Search labour..."
+                    className="h-8 w-44 text-xs"
+                  />
+                  {canManage && (
+                    <Button size="sm" onClick={() => setAdvOpen(true)}>
+                      <Plus className="h-4 w-4" />
+                      Give Advance
+                    </Button>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {employees
+                    .filter((emp) => {
+                      const q = advSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        emp.full_name.toLowerCase().includes(q) ||
+                        emp.employee_code.toLowerCase().includes(q) ||
+                        emp.designation.toLowerCase().includes(q)
+                      );
+                    })
+                    .sort((a, b) => {
+                      const remA = advances
+                        .filter((x) => x.employee_id === a.id)
+                        .reduce((s, x) => s + Number(x.remaining_amount || 0), 0);
+                      const remB = advances
+                        .filter((x) => x.employee_id === b.id)
+                        .reduce((s, x) => s + Number(x.remaining_amount || 0), 0);
+                      return remB - remA;
+                    })
+                    .map((emp) => {
+                      const empAdv = advances.filter((a) => a.employee_id === emp.id);
+                      const totalGiven = empAdv.reduce((s, a) => s + Number(a.amount || 0), 0);
+                      const openRem = empAdv.reduce(
+                        (s, a) => s + Number(a.remaining_amount || 0),
+                        0
+                      );
+                      const settledAmt = Math.max(0, totalGiven - openRem);
+
+                      return (
+                        <div
+                          key={emp.id}
+                          onClick={() => navigate(`${basePath}/salaries/advances/${emp.id}`)}
+                          className="group cursor-pointer rounded-xl border border-border bg-card p-3.5 transition-all hover:border-primary/60 hover:shadow-sm"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-sm group-hover:text-primary">
+                                {emp.full_name}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {emp.employee_code} • {emp.designation}
+                              </p>
+                            </div>
+                            {openRem > 0 ? (
+                              <Badge variant="warning">Open</Badge>
+                            ) : totalGiven > 0 ? (
+                              <Badge variant="success">Settled</Badge>
+                            ) : (
+                              <Badge variant="outline">No Adv</Badge>
+                            )}
+                          </div>
+
+                          <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-2 text-[11px]">
+                            <div>
+                              <p className="text-[10px] text-muted-foreground">Paid</p>
+                              <p className="font-semibold">{formatCurrency(totalGiven)}</p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] text-muted-foreground">Settled</p>
+                              <p className="font-semibold text-emerald-500">
+                                {formatCurrency(settledAmt)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] text-muted-foreground">Open</p>
+                              <p
+                                className={`font-bold ${
+                                  openRem > 0 ? "text-amber-500" : "text-emerald-500"
+                                }`}
+                              >
+                                {formatCurrency(openRem)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-2.5 flex items-center justify-between text-[11px] font-medium text-primary">
+                            <span>Open Advance Space</span>
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </CardContent>
+            </Card>
+
             <Card className="rounded-2xl">
               <CardHeader className="flex flex-row items-center justify-between">
                 <div>
