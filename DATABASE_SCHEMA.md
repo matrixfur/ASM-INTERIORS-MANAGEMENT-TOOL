@@ -12,6 +12,7 @@ All database objects live in `supabase/migrations/`:
 - `0009_salary_expense_sync.sql` — Automatically posts paid salary (`record_salary_payment`) to Company Accounts → Expenses (`operating_expense` in Cash or UPI) and links `salary_payments.linked_transaction_id`.
 - `0010_business_purchase_calculator.sql` — Adds `product_name`, `quantity`, `unit`, and `rate_per_unit` to `public.loans` and updates Business Purchase RPCs.
 - `0011_manage_labour_advances.sql` — Adds `record_salary_advance` (auto-syncing standalone advances to Accounts Expenses), `update_salary_advance`, `delete_salary_advance`, and `delete_salary_advance_repayment`.
+- `0012_delete_salary_and_advance_history.sql` — Adds `delete_salary_payment` and `clear_employee_advance_history` with atomic balance & Accounts restoration.
 
 ## Core Tables & Relationships
 

@@ -129,6 +129,16 @@ export async function settleEmployeeAdvance(payload: {
   return data as SalaryAdvanceRepayment;
 }
 
+function isMissingRpcError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === "PGRST202" ||
+    e.code === "42883" ||
+    (e.message || "").toLowerCase().includes("could not find the function")
+  );
+}
+
 export async function recordSalaryAdvance(
   payload: {
     employee_id: string;
@@ -138,7 +148,7 @@ export async function recordSalaryAdvance(
     reference_number?: string;
     remarks?: string;
   },
-  _actorId: string
+  actorId: string
 ) {
   const { data, error } = await supabase.rpc("record_salary_advance", {
     p_employee_id: payload.employee_id,
@@ -149,7 +159,22 @@ export async function recordSalaryAdvance(
     p_remarks: payload.remarks || null,
   });
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { data: fallback, error: fbErr } = await supabase
+        .from("salary_advances")
+        .insert({
+          ...payload,
+          remaining_amount: payload.amount,
+          created_by: actorId,
+        })
+        .select("*")
+        .single();
+      if (fbErr) throw fbErr;
+      return fallback as SalaryAdvance;
+    }
+    throw error;
+  }
   return data as SalaryAdvance;
 }
 
@@ -172,7 +197,26 @@ export async function updateSalaryAdvance(payload: {
     p_remarks: payload.remarks || null,
   });
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { data: fallback, error: fbErr } = await supabase
+        .from("salary_advances")
+        .update({
+          amount: payload.amount,
+          remaining_amount: payload.remaining_amount,
+          advance_date: payload.advance_date,
+          payment_method: payload.payment_method,
+          reference_number: payload.reference_number || null,
+          remarks: payload.remarks || null,
+        })
+        .eq("id", payload.advance_id)
+        .select("*")
+        .single();
+      if (fbErr) throw fbErr;
+      return fallback as SalaryAdvance;
+    }
+    throw error;
+  }
   return data as SalaryAdvance;
 }
 
@@ -181,7 +225,17 @@ export async function deleteSalaryAdvance(advanceId: string): Promise<void> {
     p_advance_id: advanceId,
   });
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { error: fbErr } = await supabase
+        .from("salary_advances")
+        .delete()
+        .eq("id", advanceId);
+      if (fbErr) throw fbErr;
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function deleteSalaryAdvanceRepayment(repaymentId: string): Promise<void> {
@@ -189,7 +243,59 @@ export async function deleteSalaryAdvanceRepayment(repaymentId: string): Promise
     p_repayment_id: repaymentId,
   });
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { error: fbErr } = await supabase
+        .from("salary_advance_repayments")
+        .delete()
+        .eq("id", repaymentId);
+      if (fbErr) throw fbErr;
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function deleteSalaryPayment(paymentId: string): Promise<void> {
+  const { error } = await supabase.rpc("delete_salary_payment", {
+    p_payment_id: paymentId,
+  });
+
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { error: fbErr } = await supabase
+        .from("salary_payments")
+        .delete()
+        .eq("id", paymentId);
+      if (fbErr) throw fbErr;
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function clearEmployeeAdvanceHistory(employeeId: string): Promise<void> {
+  const { error } = await supabase.rpc("clear_employee_advance_history", {
+    p_employee_id: employeeId,
+  });
+
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const { error: repErr } = await supabase
+        .from("salary_advance_repayments")
+        .delete()
+        .eq("employee_id", employeeId);
+      if (repErr) throw repErr;
+
+      const { error: advErr } = await supabase
+        .from("salary_advances")
+        .delete()
+        .eq("employee_id", employeeId);
+      if (advErr) throw advErr;
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function recordSalaryDeduction(

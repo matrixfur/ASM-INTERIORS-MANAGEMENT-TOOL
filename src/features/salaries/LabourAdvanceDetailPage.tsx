@@ -54,8 +54,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
 import {
+  clearEmployeeAdvanceHistory,
   deleteSalaryAdvance,
   deleteSalaryAdvanceRepayment,
+  deleteSalaryPayment,
   listSalaryAccountsOverview,
   recordSalaryAdvance,
   settleEmployeeAdvance,
@@ -136,7 +138,7 @@ export function LabourAdvanceDetailPage() {
   const [editRemarks, setEditRemarks] = useState("");
 
   const [deleteTarget, setDeleteTarget] = useState<{
-    kind: "advance" | "settlement";
+    kind: "advance" | "settlement" | "salary_deduction" | "clear_all";
     id: string;
     amount: number;
     details: string;
@@ -251,14 +253,22 @@ export function LabourAdvanceDetailPage() {
       if (!deleteTarget) return;
       if (deleteTarget.kind === "advance") {
         await deleteSalaryAdvance(deleteTarget.id);
-      } else {
+      } else if (deleteTarget.kind === "settlement") {
         await deleteSalaryAdvanceRepayment(deleteTarget.id);
+      } else if (deleteTarget.kind === "salary_deduction") {
+        await deleteSalaryPayment(deleteTarget.id);
+      } else if (deleteTarget.kind === "clear_all" && employee) {
+        await clearEmployeeAdvanceHistory(employee.id);
       }
     },
     onSuccess: () => {
       toast.success(
-        deleteTarget?.kind === "advance"
+        deleteTarget?.kind === "clear_all"
+          ? "Employee advance history cleared."
+          : deleteTarget?.kind === "advance"
           ? "Advance deleted and balances restored."
+          : deleteTarget?.kind === "salary_deduction"
+          ? "Salary payout & advance deduction removed cleanly."
           : "Settlement deleted and advance balance restored."
       );
       invalidateAll();
@@ -407,6 +417,24 @@ export function LabourAdvanceDetailPage() {
 
         {canManage && (
           <div className="flex flex-wrap gap-2">
+            {(empAdvances.length > 0 || empRepayments.length > 0) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() =>
+                  setDeleteTarget({
+                    kind: "clear_all",
+                    id: employee.id,
+                    amount: totalAdvancesPaid,
+                    details: `All ${empAdvances.length} advance(s) & ${empRepayments.length} settlement(s) for ${employee.full_name}`,
+                  })
+                }
+              >
+                <Trash2 className="h-4 w-4" />
+                Clear Advance History
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => setPayAdvOpen(true)}>
               <Plus className="h-4 w-4" />
               Pay Advance
@@ -708,7 +736,22 @@ export function LabourAdvanceDetailPage() {
                             Delete
                           </Button>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground">Auto-deducted</span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive hover:text-destructive"
+                            onClick={() =>
+                              setDeleteTarget({
+                                kind: "salary_deduction",
+                                id: item.id,
+                                amount: item.amount,
+                                details: item.details,
+                              })
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </Button>
                         )}
                       </TableCell>
                     )}
@@ -938,11 +981,20 @@ export function LabourAdvanceDetailPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Delete {deleteTarget?.kind === "advance" ? "Labour Advance" : "Settlement"}
+              {deleteTarget?.kind === "clear_all"
+                ? "Clear All Employee Advance History"
+                : deleteTarget?.kind === "advance"
+                ? "Delete Labour Advance"
+                : deleteTarget?.kind === "salary_deduction"
+                ? "Delete Salary Deduction Payout"
+                : "Delete Settlement"}
             </DialogTitle>
             <DialogDescription>
-              Delete this {deleteTarget?.kind} of {formatCurrency(deleteTarget?.amount || 0)} (
-              {deleteTarget?.details})? Open balance and Cash/UPI accounts will be restored.
+              {deleteTarget?.kind === "clear_all"
+                ? `Permanently delete ${deleteTarget.details}? Cash/UPI accounts linked to standalone advances will also be restored.`
+                : deleteTarget?.kind === "salary_deduction"
+                ? `Deleting this salary payout record (${formatCurrency(deleteTarget?.amount || 0)} advance retaken) will remove that payout and restore the worker's open advance balance.`
+                : `Delete this ${deleteTarget?.kind} of ${formatCurrency(deleteTarget?.amount || 0)} (${deleteTarget?.details})? Open balance and Cash/UPI accounts will be restored.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

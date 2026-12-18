@@ -60,8 +60,10 @@ import { salaryAdvanceSchema, salaryPaymentSchema } from "@/lib/validations";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel, exportToPdf } from "@/services/exportService";
 import {
+  clearEmployeeAdvanceHistory,
   deleteSalaryAdvance,
   deleteSalaryAdvanceRepayment,
+  deleteSalaryPayment,
   listSalaryAccountsOverview,
   recordSalaryAdvance,
   recordSalaryDeduction,
@@ -116,7 +118,7 @@ export function SalariesPage() {
   const [editAdvRef, setEditAdvRef] = useState("");
   const [editAdvRemarks, setEditAdvRemarks] = useState("");
   const [deleteAdvTarget, setDeleteAdvTarget] = useState<{
-    kind: "advance" | "repayment";
+    kind: "advance" | "repayment" | "salary_payment" | "clear_all";
     id: string;
     label: string;
     amount: number;
@@ -346,14 +348,22 @@ export function SalariesPage() {
       if (!deleteAdvTarget) return;
       if (deleteAdvTarget.kind === "advance") {
         await deleteSalaryAdvance(deleteAdvTarget.id);
-      } else {
+      } else if (deleteAdvTarget.kind === "repayment") {
         await deleteSalaryAdvanceRepayment(deleteAdvTarget.id);
+      } else if (deleteAdvTarget.kind === "salary_payment") {
+        await deleteSalaryPayment(deleteAdvTarget.id);
+      } else if (deleteAdvTarget.kind === "clear_all") {
+        await clearEmployeeAdvanceHistory(deleteAdvTarget.id);
       }
     },
     onSuccess: () => {
       toast.success(
-        deleteAdvTarget?.kind === "advance"
+        deleteAdvTarget?.kind === "clear_all"
+          ? "Employee advance history deleted and balances restored."
+          : deleteAdvTarget?.kind === "advance"
           ? "Advance deleted and balances restored."
+          : deleteAdvTarget?.kind === "salary_payment"
+          ? "Salary payout history deleted and balances restored."
           : "Settlement deleted and employee advance balance restored."
       );
       queryClient.invalidateQueries({ queryKey: ["salary-overview"] });
@@ -773,6 +783,7 @@ export function SalariesPage() {
                     <TableHead>Extra → Advance</TableHead>
                     <TableHead>Cash Paid</TableHead>
                     <TableHead>Method</TableHead>
+                    {canManage && <TableHead className="text-right">Action</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -809,6 +820,25 @@ export function SalariesPage() {
                         <TableCell className="text-xs uppercase">
                           {p.payment_method.replace("_", " ")}
                         </TableCell>
+                        {canManage && (
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-destructive hover:text-destructive"
+                              onClick={() =>
+                                setDeleteAdvTarget({
+                                  kind: "salary_payment",
+                                  id: p.id,
+                                  label: `${emp?.full_name || "Employee"} salary (${formatDate(p.payment_date)})`,
+                                  amount: Number(p.net_paid),
+                                })
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </TableCell>
+                        )}
                       </TableRow>
                     );
                   })}
@@ -922,8 +952,29 @@ export function SalariesPage() {
                           </div>
 
                           <div className="mt-2.5 flex items-center justify-between text-[11px] font-medium text-primary">
-                            <span>Open Advance Space</span>
-                            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                            <span className="inline-flex items-center gap-1">
+                              Open Advance Space
+                              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                            </span>
+                            {canManage && empAdv.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteAdvTarget({
+                                    kind: "clear_all",
+                                    id: emp.id,
+                                    label: `All advance history for ${emp.full_name}`,
+                                    amount: totalGiven,
+                                  });
+                                }}
+                                title="Delete all advance history for this employee"
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Delete History
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1726,11 +1777,17 @@ export function SalariesPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Delete {deleteAdvTarget?.kind === "advance" ? "Labour Advance" : "Settlement"}
+              {deleteAdvTarget?.kind === "clear_all"
+                ? "Delete Employee Advance History"
+                : deleteAdvTarget?.kind === "advance"
+                ? "Delete Labour Advance"
+                : deleteAdvTarget?.kind === "salary_payment"
+                ? "Delete Salary Payment History"
+                : "Delete Settlement"}
             </DialogTitle>
             <DialogDescription>
               Are you sure you want to delete {deleteAdvTarget?.label} (
-              {formatCurrency(deleteAdvTarget?.amount || 0)})? Balances will be restored automatically.
+              {formatCurrency(deleteAdvTarget?.amount || 0)})? Open balances and linked Accounts entries will be restored automatically.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
